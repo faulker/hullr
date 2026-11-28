@@ -1,0 +1,100 @@
+# hullr
+
+A lean, friendly container tool for macOS and Linux. It pulls images from Docker Hub, GHCR or any OCI registry, builds Dockerfiles, runs compose files, and runs foreign CPU architectures under emulation. You get a CLI, a terminal dashboard (`hullr tui`) and a desktop app (`hullr gui`), all talking to the same engine.
+
+It works with or without a daemon. Every container is owned by a small shim process, so containers keep running after the command that started them exits. The daemon is optional and adds a shared API socket, healthchecks and restart-at-boot.
+
+## Quick start
+
+```sh
+./build.sh                       # release build for this machine
+export PATH="$PWD/dist/<os>-<arch>-release/bin:$PATH"
+hullr run --rm -it alpine sh
+hullr run -d -p 8080:80 --name web nginx
+hullr ps
+hullr logs -f web
+hullr compose up -d        # in a folder with compose.yaml
+hullr tui
+```
+
+Commands and flags mirror Docker's (`run -d -it --rm -p -v -e --name --platform --restart`, `ps -a`, `logs -f`, `exec -it`, `build -t -f --build-arg --target`, `compose up/down/ps/logs/build/pull/run`, `compose up -d --build --force-recreate --no-deps`, `compose pull --ignore-buildable`, `compose run --rm -T -e --no-deps --service-ports`), so existing habits carry over. Listings take `--filter` and `--format` (Go templates), `inspect` prints Docker-shaped JSON, and the `container`, `image`, `volume`, `builder` and `system` groups work too. What is still missing compared to Docker, and why, is listed in `crates/hullr-cli/tests/docker-cli-missing.txt`; a test keeps that list accurate.
+
+## How it works
+
+```
+hullr CLI ─┐
+hullr TUI ─┼─> Api trait ─┬─> in-process engine (Linux, no daemon)
+hullr GUI ─┘              └─> unix socket ─> hullr daemon ─> engine
+```
+
+- **Linux:** containers run natively with namespaces, overlayfs and a per-container shim. Rootless by default. Private networking and port publishing use `pasta` (or `slirp4netns`) when installed.
+- **macOS:** a tiny Linux VM runs on Apple's Virtualization.framework, started on demand. Your home folder is shared into it at the same path, so bind mounts and build contexts just work. Published ports are forwarded to the Mac.
+- **Emulation:** `--platform linux/arm64` (or amd64) selects the right image variant. On Linux, foreign binaries run through qemu-user via binfmt (`sudo hullr system emulation enable`). On Apple Silicon, amd64 uses Rosetta inside the VM.
+- **Compose:** each service gets its own network namespace with a link onto each network it joins (the project's `default` bridge unless it lists `networks:`), so services can use the same internal port. Every network has its own subnet (`10.89.0.0/16`, `10.90.0.0/16`, ...). Names (service, container name and `aliases:`) resolve through `/etc/hosts`, which is kept up to date as containers come and go, so `db:5432` works from `web` (but `localhost` reaches only the service itself). Networks marked `external: true` are shared across projects: two compose files that both declare `shared_net: {external: true, name: shared-net}` reach each other's services on it. hullr creates an external network on first use and `down` never removes it. `hullr network ls` lists every network with its subnet, status and container count, and `hullr network inspect <name>` shows each attached container's address. `network_mode: service:X` shares X's namespace, like Docker. Outbound traffic and published ports go through each container's own pasta/slirp4netns.
+- **Dockerfiles:** heredocs, `ONBUILD`, `COPY --exclude/--parents/--chmod/--link`, `ADD` from URLs, git and tar archives (gzip, bzip2, xz, zstd) with `--checksum`, `--unpack` and `--keep-git-dir`, and `RUN --mount=type=cache|bind|tmpfs|secret|ssh`, `--network` and `--security=insecure` (with `build --allow security.insecure`). Pass inputs with `build --secret id=x,src=file` and `build --ssh default`.
+- **Compose files:** `extends`, `include`, `!reset` / `!override`, profiles, build secrets and ssh, `dockerfile_inline`. `security_opt` supports `no-new-privileges` and `systempaths=unconfined`; hullr applies no seccomp, AppArmor or SELinux policy, so `*=unconfined` and `label=disable` are no-ops and custom profiles are ignored with a warning. Runtime `secrets` and `configs` on services are not supported.
+- **Healthchecks:** from the image, compose or `run --health-*`; unset fields inherit from the image. Durations round up to whole seconds.
+
+## Daemon (optional)
+
+```sh
+hullr daemon start              # background, until reboot
+hullr daemon install            # systemd user service (Linux) or launchd agent (macOS)
+hullr daemon print              # show the unit/plist install would write
+hullr daemon status | stop | uninstall
+```
+
+On Linux, `sudo hullr daemon install --system` runs it as root (data in `/var/lib/hullr`, socket and pid file in `/run/hullr`, or `/var/run/hullr` without `/run`). Add `--run-as <USER>` (implies `--system`) to run it rootless as that user instead, with their own `~/.hullr`; the install prints the socket path for other accounts to pass via `--socket`. `--group <GROUP>` (implies `--system`) makes that group own the API socket (mode `0660`), so its members can use the daemon without sudo, like the `docker` group; e.g. `sudo groupadd hullr && sudo usermod -aG hullr $USER && sudo hullr daemon install --system --group hullr`. Members are root-equivalent on the host. `--name` sets the unit name (default `hullr`), so you can install one per user. `--force` replaces an existing unit and restarts the service. Logs: `journalctl -u hullr -f` (add `--user` for a user service). Uninstall with the same `--system`/`--name` you installed with.
+
+The socket also speaks the Docker Engine API, so Docker tools work with `DOCKER_HOST=unix://$HOME/.hullr/hullr.sock`. See [docs/docker-compat.md](docs/docker-compat.md) for what is supported.
+
+## Workspace layout
+
+| Crate | What it does |
+|---|---|
+| `hullr-core` | Shared types and the `Api` trait every front end uses |
+| `hullr-image` | Registry client (Docker Hub, GHCR, any v2 registry) and local image store |
+| `hullr-runtime` | Linux runtime: namespaces, overlay, shim, networking, emulation |
+| `hullr-build` | Dockerfile parser and builder with layer cache |
+| `hullr-compose` | Compose file loading, interpolation and ordering |
+| `hullr-engine` | Ties it all together behind `Api` |
+| `hullr-api` | Daemon protocol (JSON lines over unix socket or vsock), client, and the Docker Engine API on the same socket |
+| `hullr-vm` | macOS VM host and the in-VM guest agent |
+| `hullr-tui` | ratatui dashboard (dark shadcn/ui palette, needs a 256-color terminal) |
+| `hullr-gui` | egui desktop app (shadcn/ui-styled theme, bundled Geist font under the OFL) |
+| `hullr-cli` | The `hullr` binary |
+
+`vm/` holds the scripts that build the macOS guest kernel and initramfs.
+
+## Building
+
+```sh
+./build.sh [debug|release] [osx|linux] [--arch aarch64|x86_64] [--dry-run]
+```
+
+The defaults are release and the current machine, which is a plain `cargo build`. Building for the other system is a special cross build. Output goes to `dist/<os>-<arch>-<profile>/`, and the script ends by printing the relative path of each binary.
+
+- **osx** builds and signs `hullr`, plus the Linux guest binary, kernel and initrd for the VM. Keep `bin/` and `share/` together. VM files already in `~/.hullr/vm` take priority over the packaged ones.
+- **linux** builds just `hullr`, since containers run natively. From a Mac it defaults to x86_64 (use `--arch aarch64` for ARM servers). The CLI, TUI and GUI are all in that one binary.
+
+Needs [rustup](https://rustup.rs). Cross builds, and the Linux VM guest in osx builds, also need [zig](https://ziglang.org) and [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild) 0.24 or newer; the VM also needs `python3`. Missing Rust targets are added through rustup, and VM packages are downloaded from Alpine. Building osx on Linux also needs `SDKROOT` pointing at a macOS SDK, plus `rcodesign` (`cargo install apple-codesign`) for signing.
+
+### Releases
+
+`.github/workflows/release.yml` builds macOS ARM64, Linux x86_64 and Linux ARM64 with `build.sh`, runs the unit tests, and publishes `hullr-<tag>-<target>.tar.gz` archives plus `checksums-sha256.txt` to a GitHub Release. Trigger it by pushing a `v*` tag, or run it manually with a patch/minor/major bump (it then commits the new version and pushes the tag once every build succeeds; set `RELEASE_PAT` if the branch is protected). macOS builds are ad-hoc signed unless the `APPLE_CERTIFICATE_P12`, `APPLE_CERTIFICATE_PASSWORD` and `APPLE_SIGNING_IDENTITY` secrets are set; add `APPLE_NOTARY_KEY`, `APPLE_NOTARY_KEY_ID` and `APPLE_NOTARY_ISSUER_ID` to notarize.
+
+## Development
+
+```sh
+cargo test --workspace
+tests/build_sh_test.sh                     # build script checks, compiles nothing
+cargo test -p hullr-image -- --ignored     # network tests (real registry pulls)
+cargo test --test load_files               # docker-compose.yml and Dockerfile loading (also part of --workspace)
+
+# Build and run tests/fixtures/app on a live engine. On macOS, run ./build.sh first.
+HULLR_BIN=dist/osx-aarch64-debug/bin/hullr cargo test -p hullr-cli --test e2e_files -- --ignored
+```
+
+## Data
+
+Everything lives under `$HULLR_HOME` (default `~/.hullr`, or `/var/lib/hullr` as root).

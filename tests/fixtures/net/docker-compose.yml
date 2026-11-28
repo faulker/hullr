@@ -1,0 +1,17 @@
+# Two services on the same internal port, each in its own network namespace,
+# plus a probe that reaches both by name and a service sharing a's netns.
+services:
+  a:
+    image: alpine:3.20
+    command: sh -c "while true; do echo from-a | nc -l -p 80; done"
+  b:
+    image: alpine:3.20
+    command: sh -c "while true; do echo from-b | nc -l -p 80; done"
+  probe:
+    image: alpine:3.20
+    depends_on: [a, b]
+    command: sh -c 'sleep 1; echo "probe:$$(nc a 80 </dev/null):$$(nc b 80 </dev/null):$$(nc -w1 127.0.0.1 80 </dev/null || echo no-local)"'
+  joined:
+    image: alpine:3.20
+    network_mode: "service:a"
+    command: sh -c 'sleep 1; echo "joined:$$(nc -w1 127.0.0.1 80 </dev/null)"'

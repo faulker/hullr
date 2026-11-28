@@ -1,0 +1,6 @@
+FROM alpine:3.20 AS parent
+ONBUILD RUN echo onbuild-ok > /trigger
+HEALTHCHECK --interval=1h --start-interval=1s CMD test -f /tmp/ready
+
+FROM parent
+CMD ["sh", "-c", "cat /trigger; touch /tmp/ready; sleep 600"]

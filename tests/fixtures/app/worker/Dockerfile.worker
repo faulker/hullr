@@ -1,0 +1,7 @@
+FROM alpine:3.20 AS final
+ARG WORD=default
+RUN echo "word $WORD" > /word.txt
+CMD ["cat", "/word.txt"]
+
+FROM final AS unused
+RUN exit 1

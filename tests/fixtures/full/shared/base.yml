@@ -1,0 +1,4 @@
+services:
+  base:
+    environment:
+      FROM_BASE: base-ok

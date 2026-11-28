@@ -1,0 +1,26 @@
+# Every less common feature at once. Run by crates/hullr-cli/tests/e2e_files.rs.
+include:
+  - extra/compose.yml
+
+services:
+  full:
+    extends:
+      file: shared/base.yml
+      service: base
+    build:
+      context: ./ctx
+      secrets: [tok]
+      ssh: [default]
+
+  child:
+    build:
+      context: ./ctx
+      dockerfile: Dockerfile.child
+    # Inherits the image's test, changes only the timing.
+    healthcheck:
+      interval: 2s
+      retries: 10
+
+secrets:
+  tok:
+    environment: HULLR_E2E_TOKEN

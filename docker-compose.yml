@@ -1,0 +1,16 @@
+services:
+  valkey:
+    image: valkey/valkey
+    container_name: valkey
+    networks:
+      shared_net:
+        aliases:
+          - redis
+    ports:
+      - 6379:6379
+    healthcheck:
+      test: ['CMD', 'valkey-cli', '--raw', 'incr', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped

@@ -1,0 +1,2050 @@
+run
+run --add-host
+run --annotation
+run --attach -a
+run --blkio-weight
+run --blkio-weight-device
+run --cap-add
+run --cap-drop
+run --cgroup-parent
+run --cgroupns
+run --cidfile
+run --cpu-count
+run --cpu-percent
+run --cpu-period
+run --cpu-quota
+run --cpu-rt-period
+run --cpu-rt-runtime
+run --cpu-shares -c
+run --cpus
+run --cpuset-cpus
+run --cpuset-mems
+run --detach -d
+run --detach-keys
+run --device
+run --device-cgroup-rule
+run --device-read-bps
+run --device-read-iops
+run --device-write-bps
+run --device-write-iops
+run --dns
+run --dns-option
+run --dns-search
+run --domainname
+run --entrypoint
+run --env -e
+run --env-file
+run --expose
+run --gpus
+run --group-add
+run --health-cmd
+run --health-interval
+run --health-retries
+run --health-start-interval
+run --health-start-period
+run --health-timeout
+run --hostname -h
+run --init
+run --interactive -i
+run --io-maxbandwidth
+run --io-maxiops
+run --ip
+run --ip6
+run --ipc
+run --isolation
+run --label -l
+run --label-file
+run --link
+run --link-local-ip
+run --log-driver
+run --log-opt
+run --mac-address
+run --memory -m
+run --memory-reservation
+run --memory-swap
+run --memory-swappiness
+run --mount
+run --name
+run --network
+run --network-alias
+run --no-healthcheck
+run --oom-kill-disable
+run --oom-score-adj
+run --pid
+run --pids-limit
+run --platform
+run --privileged
+run --publish -p
+run --publish-all -P
+run --pull
+run --quiet -q
+run --read-only
+run --restart
+run --rm
+run --runtime
+run --security-opt
+run --shm-size
+run --sig-proxy
+run --stop-signal
+run --stop-timeout
+run --storage-opt
+run --sysctl
+run --tmpfs
+run --tty -t
+run --ulimit
+run --umask
+run --use-api-socket
+run --user -u
+run --userns
+run --uts
+run --volume -v
+run --volume-driver
+run --volumes-from
+run --workdir -w
+exec
+exec --detach -d
+exec --detach-keys
+exec --env -e
+exec --env-file
+exec --interactive -i
+exec --privileged
+exec --tty -t
+exec --user -u
+exec --workdir -w
+ps
+ps --all -a
+ps --filter -f
+ps --format
+ps --last -n
+ps --latest -l
+ps --no-trunc
+ps --quiet -q
+ps --size -s
+build
+build --add-host
+build --allow
+build --annotation
+build --attest
+build --build-arg
+build --build-context
+build --builder
+build --cache-from
+build --cache-to
+build --call
+build --cgroup-parent
+build --check
+build --debug -D
+build --file -f
+build --iidfile
+build --label
+build --load
+build --metadata-file
+build --network
+build --no-cache
+build --no-cache-filter
+build --output -o
+build --platform
+build --policy
+build --progress
+build --provenance
+build --pull
+build --push
+build --quiet -q
+build --resource
+build --sbom
+build --secret
+build --shm-size
+build --ssh
+build --tag -t
+build --target
+build --ulimit
+bake
+bake --allow
+bake --builder
+bake --call
+bake --check
+bake --debug -D
+bake --file -f
+bake --jobs -j
+bake --list
+bake --load
+bake --metadata-file
+bake --no-cache
+bake --policy
+bake --print
+bake --progress
+bake --provenance
+bake --pull
+bake --push
+bake --sbom
+bake --set
+bake --var
+pull
+pull --all-tags -a
+pull --platform
+pull --quiet -q
+push
+push --all-tags -a
+push --platform
+push --quiet -q
+images
+images --all -a
+images --digests
+images --filter -f
+images --format
+images --no-trunc
+images --quiet -q
+images --tree
+login
+login --password -p
+login --password-stdin
+login --username -u
+logout
+search
+search --filter -f
+search --format
+search --limit
+search --no-trunc
+version
+version --format -f
+info
+info --format -f
+builder
+builder --builder
+builder --debug -D
+builder dap
+builder dap --builder
+builder dap --debug -D
+builder dap build
+builder dap build --add-host
+builder dap build --allow
+builder dap build --annotation
+builder dap build --attest
+builder dap build --build-arg
+builder dap build --build-context
+builder dap build --builder
+builder dap build --cache-from
+builder dap build --cache-to
+builder dap build --call
+builder dap build --cgroup-parent
+builder dap build --check
+builder dap build --debug -D
+builder dap build --file -f
+builder dap build --iidfile
+builder dap build --label
+builder dap build --load
+builder dap build --metadata-file
+builder dap build --network
+builder dap build --no-cache
+builder dap build --no-cache-filter
+builder dap build --output -o
+builder dap build --platform
+builder dap build --policy
+builder dap build --progress
+builder dap build --provenance
+builder dap build --pull
+builder dap build --push
+builder dap build --quiet -q
+builder dap build --resource
+builder dap build --sbom
+builder dap build --secret
+builder dap build --shm-size
+builder dap build --ssh
+builder dap build --tag -t
+builder dap build --target
+builder dap build --ulimit
+builder history
+builder history --builder
+builder history --debug -D
+builder history inspect
+builder history inspect --builder
+builder history inspect --debug -D
+builder history inspect --format
+builder history export
+builder history export --all
+builder history export --builder
+builder history export --debug -D
+builder history export --finalize
+builder history export --output -o
+builder history import
+builder history import --builder
+builder history import --debug -D
+builder history import --file -f
+builder history logs
+builder history logs --builder
+builder history logs --debug -D
+builder history logs --progress
+builder history ls
+builder history ls --builder
+builder history ls --debug -D
+builder history ls --filter
+builder history ls --format
+builder history ls --local
+builder history ls --no-trunc
+builder history open
+builder history open --builder
+builder history open --debug -D
+builder history rm
+builder history rm --all
+builder history rm --builder
+builder history rm --debug -D
+builder history trace
+builder history trace --addr
+builder history trace --builder
+builder history trace --compare
+builder history trace --debug -D
+builder imagetools
+builder imagetools --builder
+builder imagetools --debug -D
+builder imagetools create
+builder imagetools create --annotation
+builder imagetools create --append
+builder imagetools create --builder
+builder imagetools create --debug -D
+builder imagetools create --dry-run
+builder imagetools create --file -f
+builder imagetools create --metadata-file
+builder imagetools create --platform -p
+builder imagetools create --prefer-index
+builder imagetools create --progress
+builder imagetools create --tag -t
+builder imagetools inspect
+builder imagetools inspect --builder
+builder imagetools inspect --debug -D
+builder imagetools inspect --format
+builder imagetools inspect --raw
+builder policy
+builder policy --builder
+builder policy --debug -D
+builder policy eval
+builder policy eval --builder
+builder policy eval --debug -D
+builder policy eval --fields
+builder policy eval --file -f
+builder policy eval --platform
+builder policy eval --print
+builder policy test
+builder policy test --builder
+builder policy test --debug -D
+builder policy test --filename
+builder policy test --run
+builder replay
+builder replay --builder
+builder replay --debug -D
+builder replay build
+builder replay build --builder
+builder replay build --debug -D
+builder replay build --dry-run
+builder replay build --format
+builder replay build --load
+builder replay build --network
+builder replay build --output -o
+builder replay build --platform
+builder replay build --progress
+builder replay build --push
+builder replay build --replay-mode
+builder replay build --secret
+builder replay build --ssh
+builder replay build --tag -t
+builder bake
+builder bake --allow
+builder bake --builder
+builder bake --call
+builder bake --check
+builder bake --debug -D
+builder bake --file -f
+builder bake --jobs -j
+builder bake --list
+builder bake --load
+builder bake --metadata-file
+builder bake --no-cache
+builder bake --policy
+builder bake --print
+builder bake --progress
+builder bake --provenance
+builder bake --pull
+builder bake --push
+builder bake --sbom
+builder bake --set
+builder bake --var
+builder build
+builder build --add-host
+builder build --allow
+builder build --annotation
+builder build --attest
+builder build --build-arg
+builder build --build-context
+builder build --builder
+builder build --cache-from
+builder build --cache-to
+builder build --call
+builder build --cgroup-parent
+builder build --check
+builder build --debug -D
+builder build --file -f
+builder build --iidfile
+builder build --label
+builder build --load
+builder build --metadata-file
+builder build --network
+builder build --no-cache
+builder build --no-cache-filter
+builder build --output -o
+builder build --platform
+builder build --policy
+builder build --progress
+builder build --provenance
+builder build --pull
+builder build --push
+builder build --quiet -q
+builder build --resource
+builder build --sbom
+builder build --secret
+builder build --shm-size
+builder build --ssh
+builder build --tag -t
+builder build --target
+builder build --ulimit
+builder create
+builder create --append
+builder create --bootstrap
+builder create --buildkitd-config
+builder create --buildkitd-flags
+builder create --debug -D
+builder create --driver
+builder create --driver-opt
+builder create --leave
+builder create --name
+builder create --node
+builder create --platform
+builder create --timeout
+builder create --use
+builder dial-stdio
+builder dial-stdio --builder
+builder dial-stdio --debug -D
+builder dial-stdio --platform
+builder dial-stdio --progress
+builder du
+builder du --builder
+builder du --debug -D
+builder du --filter
+builder du --format
+builder du --timeout
+builder du --verbose
+builder inspect
+builder inspect --bootstrap
+builder inspect --builder
+builder inspect --debug -D
+builder inspect --timeout
+builder ls
+builder ls --debug -D
+builder ls --format
+builder ls --no-trunc
+builder ls --timeout
+builder prune
+builder prune --all -a
+builder prune --builder
+builder prune --debug -D
+builder prune --filter
+builder prune --force -f
+builder prune --max-used-space
+builder prune --min-free-space
+builder prune --reserved-space
+builder prune --timeout
+builder prune --verbose
+builder rm
+builder rm --all-inactive
+builder rm --builder
+builder rm --debug -D
+builder rm --force -f
+builder rm --keep-daemon
+builder rm --keep-state
+builder rm --timeout
+builder stop
+builder stop --builder
+builder stop --debug -D
+builder use
+builder use --builder
+builder use --debug -D
+builder use --default
+builder use --global
+builder version
+builder version --debug -D
+buildx
+buildx --builder
+buildx --debug -D
+buildx dap
+buildx dap --builder
+buildx dap --debug -D
+buildx dap build
+buildx dap build --add-host
+buildx dap build --allow
+buildx dap build --annotation
+buildx dap build --attest
+buildx dap build --build-arg
+buildx dap build --build-context
+buildx dap build --builder
+buildx dap build --cache-from
+buildx dap build --cache-to
+buildx dap build --call
+buildx dap build --cgroup-parent
+buildx dap build --check
+buildx dap build --debug -D
+buildx dap build --file -f
+buildx dap build --iidfile
+buildx dap build --label
+buildx dap build --load
+buildx dap build --metadata-file
+buildx dap build --network
+buildx dap build --no-cache
+buildx dap build --no-cache-filter
+buildx dap build --output -o
+buildx dap build --platform
+buildx dap build --policy
+buildx dap build --progress
+buildx dap build --provenance
+buildx dap build --pull
+buildx dap build --push
+buildx dap build --quiet -q
+buildx dap build --resource
+buildx dap build --sbom
+buildx dap build --secret
+buildx dap build --shm-size
+buildx dap build --ssh
+buildx dap build --tag -t
+buildx dap build --target
+buildx dap build --ulimit
+buildx history
+buildx history --builder
+buildx history --debug -D
+buildx history inspect
+buildx history inspect --builder
+buildx history inspect --debug -D
+buildx history inspect --format
+buildx history export
+buildx history export --all
+buildx history export --builder
+buildx history export --debug -D
+buildx history export --finalize
+buildx history export --output -o
+buildx history import
+buildx history import --builder
+buildx history import --debug -D
+buildx history import --file -f
+buildx history logs
+buildx history logs --builder
+buildx history logs --debug -D
+buildx history logs --progress
+buildx history ls
+buildx history ls --builder
+buildx history ls --debug -D
+buildx history ls --filter
+buildx history ls --format
+buildx history ls --local
+buildx history ls --no-trunc
+buildx history open
+buildx history open --builder
+buildx history open --debug -D
+buildx history rm
+buildx history rm --all
+buildx history rm --builder
+buildx history rm --debug -D
+buildx history trace
+buildx history trace --addr
+buildx history trace --builder
+buildx history trace --compare
+buildx history trace --debug -D
+buildx imagetools
+buildx imagetools --builder
+buildx imagetools --debug -D
+buildx imagetools create
+buildx imagetools create --annotation
+buildx imagetools create --append
+buildx imagetools create --builder
+buildx imagetools create --debug -D
+buildx imagetools create --dry-run
+buildx imagetools create --file -f
+buildx imagetools create --metadata-file
+buildx imagetools create --platform -p
+buildx imagetools create --prefer-index
+buildx imagetools create --progress
+buildx imagetools create --tag -t
+buildx imagetools inspect
+buildx imagetools inspect --builder
+buildx imagetools inspect --debug -D
+buildx imagetools inspect --format
+buildx imagetools inspect --raw
+buildx policy
+buildx policy --builder
+buildx policy --debug -D
+buildx policy eval
+buildx policy eval --builder
+buildx policy eval --debug -D
+buildx policy eval --fields
+buildx policy eval --file -f
+buildx policy eval --platform
+buildx policy eval --print
+buildx policy test
+buildx policy test --builder
+buildx policy test --debug -D
+buildx policy test --filename
+buildx policy test --run
+buildx replay
+buildx replay --builder
+buildx replay --debug -D
+buildx replay build
+buildx replay build --builder
+buildx replay build --debug -D
+buildx replay build --dry-run
+buildx replay build --format
+buildx replay build --load
+buildx replay build --network
+buildx replay build --output -o
+buildx replay build --platform
+buildx replay build --progress
+buildx replay build --push
+buildx replay build --replay-mode
+buildx replay build --secret
+buildx replay build --ssh
+buildx replay build --tag -t
+buildx bake
+buildx bake --allow
+buildx bake --builder
+buildx bake --call
+buildx bake --check
+buildx bake --debug -D
+buildx bake --file -f
+buildx bake --jobs -j
+buildx bake --list
+buildx bake --load
+buildx bake --metadata-file
+buildx bake --no-cache
+buildx bake --policy
+buildx bake --print
+buildx bake --progress
+buildx bake --provenance
+buildx bake --pull
+buildx bake --push
+buildx bake --sbom
+buildx bake --set
+buildx bake --var
+buildx build
+buildx build --add-host
+buildx build --allow
+buildx build --annotation
+buildx build --attest
+buildx build --build-arg
+buildx build --build-context
+buildx build --builder
+buildx build --cache-from
+buildx build --cache-to
+buildx build --call
+buildx build --cgroup-parent
+buildx build --check
+buildx build --debug -D
+buildx build --file -f
+buildx build --iidfile
+buildx build --label
+buildx build --load
+buildx build --metadata-file
+buildx build --network
+buildx build --no-cache
+buildx build --no-cache-filter
+buildx build --output -o
+buildx build --platform
+buildx build --policy
+buildx build --progress
+buildx build --provenance
+buildx build --pull
+buildx build --push
+buildx build --quiet -q
+buildx build --resource
+buildx build --sbom
+buildx build --secret
+buildx build --shm-size
+buildx build --ssh
+buildx build --tag -t
+buildx build --target
+buildx build --ulimit
+buildx create
+buildx create --append
+buildx create --bootstrap
+buildx create --buildkitd-config
+buildx create --buildkitd-flags
+buildx create --debug -D
+buildx create --driver
+buildx create --driver-opt
+buildx create --leave
+buildx create --name
+buildx create --node
+buildx create --platform
+buildx create --timeout
+buildx create --use
+buildx dial-stdio
+buildx dial-stdio --builder
+buildx dial-stdio --debug -D
+buildx dial-stdio --platform
+buildx dial-stdio --progress
+buildx du
+buildx du --builder
+buildx du --debug -D
+buildx du --filter
+buildx du --format
+buildx du --timeout
+buildx du --verbose
+buildx inspect
+buildx inspect --bootstrap
+buildx inspect --builder
+buildx inspect --debug -D
+buildx inspect --timeout
+buildx ls
+buildx ls --debug -D
+buildx ls --format
+buildx ls --no-trunc
+buildx ls --timeout
+buildx prune
+buildx prune --all -a
+buildx prune --builder
+buildx prune --debug -D
+buildx prune --filter
+buildx prune --force -f
+buildx prune --max-used-space
+buildx prune --min-free-space
+buildx prune --reserved-space
+buildx prune --timeout
+buildx prune --verbose
+buildx rm
+buildx rm --all-inactive
+buildx rm --builder
+buildx rm --debug -D
+buildx rm --force -f
+buildx rm --keep-daemon
+buildx rm --keep-state
+buildx rm --timeout
+buildx stop
+buildx stop --builder
+buildx stop --debug -D
+buildx use
+buildx use --builder
+buildx use --debug -D
+buildx use --default
+buildx use --global
+buildx version
+buildx version --debug -D
+checkpoint
+checkpoint create
+checkpoint create --checkpoint-dir
+checkpoint create --leave-running
+checkpoint ls
+checkpoint ls --checkpoint-dir
+checkpoint rm
+checkpoint rm --checkpoint-dir
+compose
+compose --all-resources
+compose --ansi
+compose --compatibility
+compose --dry-run
+compose --env-file
+compose --file -f
+compose --parallel
+compose --profile
+compose --progress
+compose --project-directory
+compose --project-name -p
+compose bridge
+compose bridge --dry-run
+compose bridge convert
+compose bridge convert --dry-run
+compose bridge convert --output -o
+compose bridge convert --templates
+compose bridge convert --transformation -t
+compose bridge convert --yes -y
+compose attach
+compose attach --detach-keys
+compose attach --dry-run
+compose attach --index
+compose attach --no-stdin
+compose attach --sig-proxy
+compose build
+compose build --build-arg
+compose build --builder
+compose build --check
+compose build --dry-run
+compose build --memory -m
+compose build --no-cache
+compose build --print
+compose build --provenance
+compose build --pull
+compose build --push
+compose build --quiet -q
+compose build --sbom
+compose build --ssh
+compose build --with-dependencies
+compose commit
+compose commit --author -a
+compose commit --change -c
+compose commit --dry-run
+compose commit --index
+compose commit --message -m
+compose commit --pause -p
+compose config
+compose config --dry-run
+compose config --environment
+compose config --format
+compose config --hash
+compose config --images
+compose config --lock-image-digests
+compose config --models
+compose config --networks
+compose config --no-consistency
+compose config --no-env-resolution
+compose config --no-interpolate
+compose config --no-normalize
+compose config --no-path-resolution
+compose config --output -o
+compose config --profiles
+compose config --quiet -q
+compose config --resolve-image-digests
+compose config --services
+compose config --variables
+compose config --volumes
+compose cp
+compose cp --all
+compose cp --archive -a
+compose cp --dry-run
+compose cp --follow-link -L
+compose cp --index
+compose create
+compose create --build
+compose create --dry-run
+compose create --force-recreate
+compose create --no-build
+compose create --no-recreate
+compose create --pull
+compose create --quiet-pull
+compose create --remove-orphans
+compose create --scale
+compose create --yes -y
+compose down
+compose down --dry-run
+compose down --remove-orphans
+compose down --rmi
+compose down --timeout -t
+compose down --volumes -v
+compose events
+compose events --dry-run
+compose events --json
+compose events --since
+compose events --until
+compose exec
+compose exec --detach -d
+compose exec --dry-run
+compose exec --env -e
+compose exec --index
+compose exec --no-tty -T
+compose exec --privileged
+compose exec --user -u
+compose exec --workdir -w
+compose export
+compose export --dry-run
+compose export --index
+compose export --output -o
+compose images
+compose images --dry-run
+compose images --format
+compose images --quiet -q
+compose kill
+compose kill --dry-run
+compose kill --remove-orphans
+compose kill --signal -s
+compose logs
+compose logs --dry-run
+compose logs --follow -f
+compose logs --index
+compose logs --no-color
+compose logs --no-log-prefix
+compose logs --since
+compose logs --tail -n
+compose logs --timestamps -t
+compose logs --until
+compose ls
+compose ls --all -a
+compose ls --dry-run
+compose ls --filter
+compose ls --format
+compose ls --quiet -q
+compose pause
+compose pause --dry-run
+compose port
+compose port --dry-run
+compose port --index
+compose port --protocol
+compose ps
+compose ps --all -a
+compose ps --dry-run
+compose ps --filter
+compose ps --format
+compose ps --no-trunc
+compose ps --orphans
+compose ps --quiet -q
+compose ps --services
+compose ps --status
+compose publish
+compose publish --app
+compose publish --dry-run
+compose publish --oci-version
+compose publish --resolve-image-digests
+compose publish --with-env
+compose publish --yes -y
+compose pull
+compose pull --dry-run
+compose pull --ignore-buildable
+compose pull --ignore-pull-failures
+compose pull --include-deps
+compose pull --policy
+compose pull --quiet -q
+compose push
+compose push --dry-run
+compose push --ignore-missing
+compose push --include-deps
+compose push --quiet -q
+compose restart
+compose restart --dry-run
+compose restart --no-deps
+compose restart --timeout -t
+compose rm
+compose rm --dry-run
+compose rm --force -f
+compose rm --stop -s
+compose rm --volumes -v
+compose run
+compose run --build
+compose run --cap-add
+compose run --cap-drop
+compose run --detach -d
+compose run --dry-run
+compose run --entrypoint
+compose run --env -e
+compose run --env-from-file
+compose run --interactive -i
+compose run --label -l
+compose run --name
+compose run --no-deps
+compose run --no-recreate
+compose run --no-tty -T
+compose run --publish -p
+compose run --pull
+compose run --quiet -q
+compose run --quiet-build
+compose run --quiet-pull
+compose run --remove-orphans
+compose run --rm
+compose run --service-ports -P
+compose run --use-aliases
+compose run --user -u
+compose run --volume -v
+compose run --workdir -w
+compose scale
+compose scale --dry-run
+compose scale --no-deps
+compose start
+compose start --dry-run
+compose start --wait
+compose start --wait-timeout
+compose stats
+compose stats --aggregate
+compose stats --all -a
+compose stats --all-projects
+compose stats --dry-run
+compose stats --format
+compose stats --no-stream
+compose stats --no-trunc
+compose stop
+compose stop --dry-run
+compose stop --timeout -t
+compose top
+compose top --dry-run
+compose unpause
+compose unpause --dry-run
+compose up
+compose up --abort-on-container-exit
+compose up --abort-on-container-failure
+compose up --always-recreate-deps
+compose up --attach
+compose up --attach-dependencies
+compose up --build
+compose up --detach -d
+compose up --detach
+compose up --dry-run
+compose up --exit-code-from
+compose up --force-recreate
+compose up --menu
+compose up --no-attach
+compose up --no-build
+compose up --no-color
+compose up --no-deps
+compose up --no-log-prefix
+compose up --no-recreate
+compose up --no-start
+compose up --pull
+compose up --quiet-build
+compose up --quiet-pull
+compose up --remove-orphans
+compose up --renew-anon-volumes -V
+compose up --scale
+compose up --timeout -t
+compose up --timestamps
+compose up --wait
+compose up --wait-timeout
+compose up --watch -w
+compose up --yes -y
+compose version
+compose version --dry-run
+compose version --format -f
+compose version --short
+compose volumes
+compose volumes --dry-run
+compose volumes --format
+compose volumes --quiet -q
+compose wait
+compose wait --down-project
+compose wait --dry-run
+compose watch
+compose watch --dry-run
+compose watch --no-up
+compose watch --prune
+compose watch --quiet
+container
+container attach
+container attach --detach-keys
+container attach --no-stdin
+container attach --sig-proxy
+container commit
+container commit --author -a
+container commit --change -c
+container commit --message -m
+container commit --no-pause
+container cp
+container cp --archive -a
+container cp --follow-link -L
+container cp --quiet -q
+container create
+container create --add-host
+container create --annotation
+container create --attach -a
+container create --blkio-weight
+container create --blkio-weight-device
+container create --cap-add
+container create --cap-drop
+container create --cgroup-parent
+container create --cgroupns
+container create --cidfile
+container create --cpu-count
+container create --cpu-percent
+container create --cpu-period
+container create --cpu-quota
+container create --cpu-rt-period
+container create --cpu-rt-runtime
+container create --cpu-shares -c
+container create --cpus
+container create --cpuset-cpus
+container create --cpuset-mems
+container create --device
+container create --device-cgroup-rule
+container create --device-read-bps
+container create --device-read-iops
+container create --device-write-bps
+container create --device-write-iops
+container create --dns
+container create --dns-option
+container create --dns-search
+container create --domainname
+container create --entrypoint
+container create --env -e
+container create --env-file
+container create --expose
+container create --gpus
+container create --group-add
+container create --health-cmd
+container create --health-interval
+container create --health-retries
+container create --health-start-interval
+container create --health-start-period
+container create --health-timeout
+container create --hostname -h
+container create --init
+container create --interactive -i
+container create --io-maxbandwidth
+container create --io-maxiops
+container create --ip
+container create --ip6
+container create --ipc
+container create --isolation
+container create --label -l
+container create --label-file
+container create --link
+container create --link-local-ip
+container create --log-driver
+container create --log-opt
+container create --mac-address
+container create --memory -m
+container create --memory-reservation
+container create --memory-swap
+container create --memory-swappiness
+container create --mount
+container create --name
+container create --network
+container create --network-alias
+container create --no-healthcheck
+container create --oom-kill-disable
+container create --oom-score-adj
+container create --pid
+container create --pids-limit
+container create --platform
+container create --privileged
+container create --publish -p
+container create --publish-all -P
+container create --pull
+container create --quiet -q
+container create --read-only
+container create --restart
+container create --rm
+container create --runtime
+container create --security-opt
+container create --shm-size
+container create --stop-signal
+container create --stop-timeout
+container create --storage-opt
+container create --sysctl
+container create --tmpfs
+container create --tty -t
+container create --ulimit
+container create --umask
+container create --use-api-socket
+container create --user -u
+container create --userns
+container create --uts
+container create --volume -v
+container create --volume-driver
+container create --volumes-from
+container create --workdir -w
+container diff
+container exec
+container exec --detach -d
+container exec --detach-keys
+container exec --env -e
+container exec --env-file
+container exec --interactive -i
+container exec --privileged
+container exec --tty -t
+container exec --user -u
+container exec --workdir -w
+container export
+container export --output -o
+container inspect
+container inspect --format -f
+container inspect --size -s
+container kill
+container kill --signal -s
+container logs
+container logs --details
+container logs --follow -f
+container logs --since
+container logs --tail -n
+container logs --timestamps -t
+container logs --until
+container ls
+container ls --all -a
+container ls --filter -f
+container ls --format
+container ls --last -n
+container ls --latest -l
+container ls --no-trunc
+container ls --quiet -q
+container ls --size -s
+container pause
+container port
+container prune
+container prune --filter
+container prune --force -f
+container rename
+container restart
+container restart --signal -s
+container restart --timeout -t
+container rm
+container rm --force -f
+container rm --link -l
+container rm --volumes -v
+container run
+container run --add-host
+container run --annotation
+container run --attach -a
+container run --blkio-weight
+container run --blkio-weight-device
+container run --cap-add
+container run --cap-drop
+container run --cgroup-parent
+container run --cgroupns
+container run --cidfile
+container run --cpu-count
+container run --cpu-percent
+container run --cpu-period
+container run --cpu-quota
+container run --cpu-rt-period
+container run --cpu-rt-runtime
+container run --cpu-shares -c
+container run --cpus
+container run --cpuset-cpus
+container run --cpuset-mems
+container run --detach -d
+container run --detach-keys
+container run --device
+container run --device-cgroup-rule
+container run --device-read-bps
+container run --device-read-iops
+container run --device-write-bps
+container run --device-write-iops
+container run --dns
+container run --dns-option
+container run --dns-search
+container run --domainname
+container run --entrypoint
+container run --env -e
+container run --env-file
+container run --expose
+container run --gpus
+container run --group-add
+container run --health-cmd
+container run --health-interval
+container run --health-retries
+container run --health-start-interval
+container run --health-start-period
+container run --health-timeout
+container run --hostname -h
+container run --init
+container run --interactive -i
+container run --io-maxbandwidth
+container run --io-maxiops
+container run --ip
+container run --ip6
+container run --ipc
+container run --isolation
+container run --label -l
+container run --label-file
+container run --link
+container run --link-local-ip
+container run --log-driver
+container run --log-opt
+container run --mac-address
+container run --memory -m
+container run --memory-reservation
+container run --memory-swap
+container run --memory-swappiness
+container run --mount
+container run --name
+container run --network
+container run --network-alias
+container run --no-healthcheck
+container run --oom-kill-disable
+container run --oom-score-adj
+container run --pid
+container run --pids-limit
+container run --platform
+container run --privileged
+container run --publish -p
+container run --publish-all -P
+container run --pull
+container run --quiet -q
+container run --read-only
+container run --restart
+container run --rm
+container run --runtime
+container run --security-opt
+container run --shm-size
+container run --sig-proxy
+container run --stop-signal
+container run --stop-timeout
+container run --storage-opt
+container run --sysctl
+container run --tmpfs
+container run --tty -t
+container run --ulimit
+container run --umask
+container run --use-api-socket
+container run --user -u
+container run --userns
+container run --uts
+container run --volume -v
+container run --volume-driver
+container run --volumes-from
+container run --workdir -w
+container start
+container start --attach -a
+container start --checkpoint
+container start --checkpoint-dir
+container start --detach-keys
+container start --interactive -i
+container stats
+container stats --all -a
+container stats --format
+container stats --no-stream
+container stats --no-trunc
+container stop
+container stop --signal -s
+container stop --timeout -t
+container top
+container unpause
+container update
+container update --blkio-weight
+container update --cpu-period
+container update --cpu-quota
+container update --cpu-rt-period
+container update --cpu-rt-runtime
+container update --cpu-shares -c
+container update --cpus
+container update --cpuset-cpus
+container update --cpuset-mems
+container update --memory -m
+container update --memory-reservation
+container update --memory-swap
+container update --pids-limit
+container update --restart
+container wait
+context
+context create
+context create --description
+context create --docker
+context create --from
+context export
+context import
+context inspect
+context inspect --format -f
+context ls
+context ls --format
+context ls --quiet -q
+context rm
+context rm --force -f
+context show
+context update
+context update --description
+context update --docker
+context use
+image
+image build
+image build --add-host
+image build --allow
+image build --annotation
+image build --attest
+image build --build-arg
+image build --build-context
+image build --builder
+image build --cache-from
+image build --cache-to
+image build --call
+image build --cgroup-parent
+image build --check
+image build --debug -D
+image build --file -f
+image build --iidfile
+image build --label
+image build --load
+image build --metadata-file
+image build --network
+image build --no-cache
+image build --no-cache-filter
+image build --output -o
+image build --platform
+image build --policy
+image build --progress
+image build --provenance
+image build --pull
+image build --push
+image build --quiet -q
+image build --resource
+image build --sbom
+image build --secret
+image build --shm-size
+image build --ssh
+image build --tag -t
+image build --target
+image build --ulimit
+image history
+image history --format
+image history --human -H
+image history --no-trunc
+image history --platform
+image history --quiet -q
+image import
+image import --change -c
+image import --message -m
+image import --platform
+image inspect
+image inspect --format -f
+image inspect --platform
+image load
+image load --input -i
+image load --platform
+image load --quiet -q
+image ls
+image ls --all -a
+image ls --digests
+image ls --filter -f
+image ls --format
+image ls --no-trunc
+image ls --quiet -q
+image ls --tree
+image prune
+image prune --all -a
+image prune --filter
+image prune --force -f
+image pull
+image pull --all-tags -a
+image pull --platform
+image pull --quiet -q
+image push
+image push --all-tags -a
+image push --platform
+image push --quiet -q
+image rm
+image rm --force -f
+image rm --no-prune
+image rm --platform
+image save
+image save --output -o
+image save --platform
+image tag
+manifest
+manifest annotate
+manifest annotate --arch
+manifest annotate --os
+manifest annotate --os-features
+manifest annotate --os-version
+manifest annotate --variant
+manifest create
+manifest create --amend -a
+manifest create --insecure
+manifest inspect
+manifest inspect --insecure
+manifest inspect --verbose -v
+manifest push
+manifest push --insecure
+manifest push --purge -p
+manifest rm
+network
+network connect
+network connect --alias
+network connect --driver-opt
+network connect --gw-priority
+network connect --ip
+network connect --ip6
+network connect --link
+network connect --link-local-ip
+network create
+network create --attachable
+network create --aux-address
+network create --config-from
+network create --config-only
+network create --driver -d
+network create --gateway
+network create --ingress
+network create --internal
+network create --ip-range
+network create --ipam-driver
+network create --ipam-opt
+network create --ipv4
+network create --ipv6
+network create --label
+network create --opt -o
+network create --scope
+network create --subnet
+network disconnect
+network disconnect --force -f
+network inspect
+network inspect --format -f
+network inspect --verbose -v
+network ls
+network ls --filter -f
+network ls --format
+network ls --no-trunc
+network ls --quiet -q
+network prune
+network prune --filter
+network prune --force -f
+network rm
+network rm --force -f
+plugin
+plugin create
+plugin create --compress
+plugin disable
+plugin disable --force -f
+plugin enable
+plugin enable --timeout
+plugin inspect
+plugin inspect --format -f
+plugin install
+plugin install --alias
+plugin install --disable
+plugin install --grant-all-permissions
+plugin ls
+plugin ls --filter -f
+plugin ls --format
+plugin ls --no-trunc
+plugin ls --quiet -q
+plugin push
+plugin rm
+plugin rm --force -f
+plugin set
+plugin upgrade
+plugin upgrade --grant-all-permissions
+plugin upgrade --skip-remote-check
+system
+system df
+system df --format
+system df --verbose -v
+system events
+system events --filter -f
+system events --format
+system events --since
+system events --until
+system info
+system info --format -f
+system prune
+system prune --all -a
+system prune --filter
+system prune --force -f
+system prune --volumes
+volume
+volume create
+volume create --availability
+volume create --driver -d
+volume create --group
+volume create --label
+volume create --limit-bytes
+volume create --opt -o
+volume create --required-bytes
+volume create --scope
+volume create --secret
+volume create --sharing
+volume create --topology-preferred
+volume create --topology-required
+volume create --type
+volume inspect
+volume inspect --format -f
+volume ls
+volume ls --cluster
+volume ls --filter -f
+volume ls --format
+volume ls --quiet -q
+volume prune
+volume prune --all -a
+volume prune --filter
+volume prune --force -f
+volume rm
+volume rm --force -f
+volume update
+volume update --availability
+config
+config create
+config create --label -l
+config create --template-driver
+config inspect
+config inspect --format -f
+config inspect --pretty
+config ls
+config ls --filter -f
+config ls --format
+config ls --quiet -q
+config rm
+node
+node demote
+node inspect
+node inspect --format -f
+node inspect --pretty
+node ls
+node ls --filter -f
+node ls --format
+node ls --quiet -q
+node promote
+node ps
+node ps --filter -f
+node ps --format
+node ps --no-resolve
+node ps --no-trunc
+node ps --quiet -q
+node rm
+node rm --force -f
+node update
+node update --availability
+node update --label-add
+node update --label-rm
+node update --role
+secret
+secret create
+secret create --driver -d
+secret create --label -l
+secret create --template-driver
+secret inspect
+secret inspect --format -f
+secret inspect --pretty
+secret ls
+secret ls --filter -f
+secret ls --format
+secret ls --quiet -q
+secret rm
+service
+service create
+service create --cap-add
+service create --cap-drop
+service create --config
+service create --constraint
+service create --container-label
+service create --credential-spec
+service create --detach -d
+service create --dns
+service create --dns-option
+service create --dns-search
+service create --endpoint-mode
+service create --entrypoint
+service create --env -e
+service create --env-file
+service create --generic-resource
+service create --group
+service create --health-cmd
+service create --health-interval
+service create --health-retries
+service create --health-start-interval
+service create --health-start-period
+service create --health-timeout
+service create --host
+service create --hostname
+service create --init
+service create --isolation
+service create --label -l
+service create --limit-cpu
+service create --limit-memory
+service create --limit-pids
+service create --log-driver
+service create --log-opt
+service create --max-concurrent
+service create --memory-swap
+service create --memory-swappiness
+service create --mode
+service create --mount
+service create --name
+service create --network
+service create --no-healthcheck
+service create --no-resolve-image
+service create --oom-score-adj
+service create --placement-pref
+service create --publish -p
+service create --quiet -q
+service create --read-only
+service create --replicas
+service create --replicas-max-per-node
+service create --reserve-cpu
+service create --reserve-memory
+service create --restart-condition
+service create --restart-delay
+service create --restart-max-attempts
+service create --restart-window
+service create --rollback-delay
+service create --rollback-failure-action
+service create --rollback-max-failure-ratio
+service create --rollback-monitor
+service create --rollback-order
+service create --rollback-parallelism
+service create --secret
+service create --stop-grace-period
+service create --stop-signal
+service create --sysctl
+service create --tty -t
+service create --ulimit
+service create --update-delay
+service create --update-failure-action
+service create --update-max-failure-ratio
+service create --update-monitor
+service create --update-order
+service create --update-parallelism
+service create --user -u
+service create --with-registry-auth
+service create --workdir -w
+service inspect
+service inspect --format -f
+service inspect --pretty
+service logs
+service logs --details
+service logs --follow -f
+service logs --no-resolve
+service logs --no-task-ids
+service logs --no-trunc
+service logs --raw
+service logs --since
+service logs --tail -n
+service logs --timestamps -t
+service ls
+service ls --filter -f
+service ls --format
+service ls --quiet -q
+service ps
+service ps --filter -f
+service ps --format
+service ps --no-resolve
+service ps --no-trunc
+service ps --quiet -q
+service rm
+service rollback
+service rollback --detach -d
+service rollback --quiet -q
+service scale
+service scale --detach -d
+service update
+service update --args
+service update --cap-add
+service update --cap-drop
+service update --config-add
+service update --config-rm
+service update --constraint-add
+service update --constraint-rm
+service update --container-label-add
+service update --container-label-rm
+service update --credential-spec
+service update --detach -d
+service update --dns-add
+service update --dns-option-add
+service update --dns-option-rm
+service update --dns-rm
+service update --dns-search-add
+service update --dns-search-rm
+service update --endpoint-mode
+service update --entrypoint
+service update --env-add
+service update --env-rm
+service update --force
+service update --generic-resource-add
+service update --generic-resource-rm
+service update --group-add
+service update --group-rm
+service update --health-cmd
+service update --health-interval
+service update --health-retries
+service update --health-start-interval
+service update --health-start-period
+service update --health-timeout
+service update --host-add
+service update --host-rm
+service update --hostname
+service update --image
+service update --init
+service update --isolation
+service update --label-add
+service update --label-rm
+service update --limit-cpu
+service update --limit-memory
+service update --limit-pids
+service update --log-driver
+service update --log-opt
+service update --max-concurrent
+service update --memory-swap
+service update --memory-swappiness
+service update --mount-add
+service update --mount-rm
+service update --network-add
+service update --network-rm
+service update --no-healthcheck
+service update --no-resolve-image
+service update --oom-score-adj
+service update --placement-pref-add
+service update --placement-pref-rm
+service update --publish-add
+service update --publish-rm
+service update --quiet -q
+service update --read-only
+service update --replicas
+service update --replicas-max-per-node
+service update --reserve-cpu
+service update --reserve-memory
+service update --restart-condition
+service update --restart-delay
+service update --restart-max-attempts
+service update --restart-window
+service update --rollback
+service update --rollback-delay
+service update --rollback-failure-action
+service update --rollback-max-failure-ratio
+service update --rollback-monitor
+service update --rollback-order
+service update --rollback-parallelism
+service update --secret-add
+service update --secret-rm
+service update --stop-grace-period
+service update --stop-signal
+service update --sysctl-add
+service update --sysctl-rm
+service update --tty -t
+service update --ulimit-add
+service update --ulimit-rm
+service update --update-delay
+service update --update-failure-action
+service update --update-max-failure-ratio
+service update --update-monitor
+service update --update-order
+service update --update-parallelism
+service update --user -u
+service update --with-registry-auth
+service update --workdir -w
+stack
+stack config
+stack config --compose-file -c
+stack config --skip-interpolation
+stack deploy
+stack deploy --compose-file -c
+stack deploy --detach -d
+stack deploy --prune
+stack deploy --quiet -q
+stack deploy --resolve-image
+stack deploy --with-registry-auth
+stack ls
+stack ls --format
+stack ps
+stack ps --filter -f
+stack ps --format
+stack ps --no-resolve
+stack ps --no-trunc
+stack ps --quiet -q
+stack rm
+stack rm --detach -d
+stack services
+stack services --filter -f
+stack services --format
+stack services --quiet -q
+swarm
+swarm ca
+swarm ca --ca-cert
+swarm ca --ca-key
+swarm ca --cert-expiry
+swarm ca --detach -d
+swarm ca --external-ca
+swarm ca --quiet -q
+swarm ca --rotate
+swarm init
+swarm join
+swarm join --advertise-addr
+swarm join --availability
+swarm join --data-path-addr
+swarm join --listen-addr
+swarm join --token
+swarm join-token
+swarm join-token --quiet -q
+swarm join-token --rotate
+swarm leave
+swarm leave --force -f
+swarm unlock
+swarm unlock-key
+swarm unlock-key --quiet -q
+swarm unlock-key --rotate
+swarm update
+swarm update --autolock
+swarm update --cert-expiry
+swarm update --dispatcher-heartbeat
+swarm update --external-ca
+swarm update --max-snapshots
+swarm update --snapshot-interval
+swarm update --task-history-limit
+attach
+attach --detach-keys
+attach --no-stdin
+attach --sig-proxy
+commit
+commit --author -a
+commit --change -c
+commit --message -m
+commit --no-pause
+cp
+cp --archive -a
+cp --follow-link -L
+cp --quiet -q
+create
+create --add-host
+create --annotation
+create --attach -a
+create --blkio-weight
+create --blkio-weight-device
+create --cap-add
+create --cap-drop
+create --cgroup-parent
+create --cgroupns
+create --cidfile
+create --cpu-count
+create --cpu-percent
+create --cpu-period
+create --cpu-quota
+create --cpu-rt-period
+create --cpu-rt-runtime
+create --cpu-shares -c
+create --cpus
+create --cpuset-cpus
+create --cpuset-mems
+create --device
+create --device-cgroup-rule
+create --device-read-bps
+create --device-read-iops
+create --device-write-bps
+create --device-write-iops
+create --dns
+create --dns-option
+create --dns-search
+create --domainname
+create --entrypoint
+create --env -e
+create --env-file
+create --expose
+create --gpus
+create --group-add
+create --health-cmd
+create --health-interval
+create --health-retries
+create --health-start-interval
+create --health-start-period
+create --health-timeout
+create --hostname -h
+create --init
+create --interactive -i
+create --io-maxbandwidth
+create --io-maxiops
+create --ip
+create --ip6
+create --ipc
+create --isolation
+create --label -l
+create --label-file
+create --link
+create --link-local-ip
+create --log-driver
+create --log-opt
+create --mac-address
+create --memory -m
+create --memory-reservation
+create --memory-swap
+create --memory-swappiness
+create --mount
+create --name
+create --network
+create --network-alias
+create --no-healthcheck
+create --oom-kill-disable
+create --oom-score-adj
+create --pid
+create --pids-limit
+create --platform
+create --privileged
+create --publish -p
+create --publish-all -P
+create --pull
+create --quiet -q
+create --read-only
+create --restart
+create --rm
+create --runtime
+create --security-opt
+create --shm-size
+create --stop-signal
+create --stop-timeout
+create --storage-opt
+create --sysctl
+create --tmpfs
+create --tty -t
+create --ulimit
+create --umask
+create --use-api-socket
+create --user -u
+create --userns
+create --uts
+create --volume -v
+create --volume-driver
+create --volumes-from
+create --workdir -w
+diff
+events
+events --filter -f
+events --format
+events --since
+events --until
+export
+export --output -o
+history
+history --format
+history --human -H
+history --no-trunc
+history --platform
+history --quiet -q
+import
+import --change -c
+import --message -m
+import --platform
+inspect
+inspect --format -f
+inspect --size -s
+inspect --type
+kill
+kill --signal -s
+load
+load --input -i
+load --platform
+load --quiet -q
+logs
+logs --details
+logs --follow -f
+logs --since
+logs --tail -n
+logs --timestamps -t
+logs --until
+pause
+port
+rename
+restart
+restart --signal -s
+restart --timeout -t
+rm
+rm --force -f
+rm --link -l
+rm --volumes -v
+rmi
+rmi --force -f
+rmi --no-prune
+rmi --platform
+save
+save --output -o
+save --platform
+start
+start --attach -a
+start --checkpoint
+start --checkpoint-dir
+start --detach-keys
+start --interactive -i
+stats
+stats --all -a
+stats --format
+stats --no-stream
+stats --no-trunc
+stop
+stop --signal -s
+stop --timeout -t
+tag
+top
+unpause
+update
+update --blkio-weight
+update --cpu-period
+update --cpu-quota
+update --cpu-rt-period
+update --cpu-rt-runtime
+update --cpu-shares -c
+update --cpus
+update --cpuset-cpus
+update --cpuset-mems
+update --memory -m
+update --memory-reservation
+update --memory-swap
+update --pids-limit
+update --restart
+wait

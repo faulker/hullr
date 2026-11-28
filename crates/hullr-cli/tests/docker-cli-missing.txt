@@ -1,0 +1,650 @@
+# Docker commands and flags hullr lacks; see src/cli/parity_tests.rs.
+# PREFIX<TAB>reason. 'phase N' is planned work, 'excluded' is a decision.
+
+attach --detach-keys	phase 2
+attach --no-stdin	phase 2
+attach --sig-proxy	phase 2
+bake	phase 6: bake
+build --add-host	phase 6
+build --annotation	excluded: buildx instances, attestations and cache export
+build --attest	excluded: buildx instances, attestations and cache export
+build --build-context	phase 6
+build --builder	excluded: buildx instances, attestations and cache export
+build --cache-from	excluded: buildx instances, attestations and cache export
+build --cache-to	excluded: buildx instances, attestations and cache export
+build --call	phase 6
+build --cgroup-parent	excluded: buildx instances, attestations and cache export
+build --check	phase 6
+build --debug -D	excluded: buildx instances, attestations and cache export
+build --iidfile	phase 6
+build --load	excluded: buildx instances, attestations and cache export
+build --metadata-file	phase 6
+build --network	phase 6
+build --no-cache-filter	phase 6
+build --output -o	phase 6
+build --policy	excluded: buildx instances, attestations and cache export
+build --progress	phase 6
+build --provenance	excluded: buildx instances, attestations and cache export
+build --push	phase 6
+build --quiet -q	phase 6
+build --resource	excluded: buildx instances, attestations and cache export
+build --sbom	excluded: buildx instances, attestations and cache export
+build --ulimit	phase 6
+builder --builder	excluded: buildx instances, attestations and cache export
+builder --debug -D	excluded: buildx instances, attestations and cache export
+builder bake	phase 6: bake
+builder build --add-host	phase 6
+builder build --annotation	excluded: buildx instances, attestations and cache export
+builder build --attest	excluded: buildx instances, attestations and cache export
+builder build --build-context	phase 6
+builder build --builder	excluded: buildx instances, attestations and cache export
+builder build --cache-from	excluded: buildx instances, attestations and cache export
+builder build --cache-to	excluded: buildx instances, attestations and cache export
+builder build --call	phase 6
+builder build --cgroup-parent	excluded: buildx instances, attestations and cache export
+builder build --check	phase 6
+builder build --debug -D	excluded: buildx instances, attestations and cache export
+builder build --iidfile	phase 6
+builder build --load	excluded: buildx instances, attestations and cache export
+builder build --metadata-file	phase 6
+builder build --network	phase 6
+builder build --no-cache-filter	phase 6
+builder build --output -o	phase 6
+builder build --policy	excluded: buildx instances, attestations and cache export
+builder build --progress	phase 6
+builder build --provenance	excluded: buildx instances, attestations and cache export
+builder build --push	phase 6
+builder build --quiet -q	phase 6
+builder build --resource	excluded: buildx instances, attestations and cache export
+builder build --sbom	excluded: buildx instances, attestations and cache export
+builder build --ulimit	phase 6
+builder create	excluded: buildx builder instances and records
+builder dap	excluded: buildx builder instances and records
+builder dial-stdio	excluded: buildx builder instances and records
+builder du --builder	excluded: buildx instances, attestations and cache export
+builder du --debug -D	excluded: buildx instances, attestations and cache export
+builder du --filter	phase 6
+builder du --format	phase 6
+builder du --timeout	excluded: buildx instances, attestations and cache export
+builder du --verbose	phase 6
+builder history	excluded: buildx builder instances and records
+builder imagetools	excluded: buildx builder instances and records
+builder inspect	excluded: buildx builder instances and records
+builder ls	excluded: buildx builder instances and records
+builder policy	excluded: buildx builder instances and records
+builder prune --builder	excluded: buildx instances, attestations and cache export
+builder prune --debug -D	excluded: buildx instances, attestations and cache export
+builder prune --filter	phase 6
+builder prune --max-used-space	phase 6
+builder prune --min-free-space	phase 6
+builder prune --reserved-space	phase 6
+builder prune --timeout	excluded: buildx instances, attestations and cache export
+builder prune --verbose	phase 6
+builder replay	excluded: buildx builder instances and records
+builder rm	excluded: buildx builder instances and records
+builder stop	excluded: buildx builder instances and records
+builder use	excluded: buildx builder instances and records
+builder version	excluded: buildx builder instances and records
+buildx --builder	excluded: buildx instances, attestations and cache export
+buildx --debug -D	excluded: buildx instances, attestations and cache export
+buildx bake	phase 6: bake
+buildx build --add-host	phase 6
+buildx build --annotation	excluded: buildx instances, attestations and cache export
+buildx build --attest	excluded: buildx instances, attestations and cache export
+buildx build --build-context	phase 6
+buildx build --builder	excluded: buildx instances, attestations and cache export
+buildx build --cache-from	excluded: buildx instances, attestations and cache export
+buildx build --cache-to	excluded: buildx instances, attestations and cache export
+buildx build --call	phase 6
+buildx build --cgroup-parent	excluded: buildx instances, attestations and cache export
+buildx build --check	phase 6
+buildx build --debug -D	excluded: buildx instances, attestations and cache export
+buildx build --iidfile	phase 6
+buildx build --load	excluded: buildx instances, attestations and cache export
+buildx build --metadata-file	phase 6
+buildx build --network	phase 6
+buildx build --no-cache-filter	phase 6
+buildx build --output -o	phase 6
+buildx build --policy	excluded: buildx instances, attestations and cache export
+buildx build --progress	phase 6
+buildx build --provenance	excluded: buildx instances, attestations and cache export
+buildx build --push	phase 6
+buildx build --quiet -q	phase 6
+buildx build --resource	excluded: buildx instances, attestations and cache export
+buildx build --sbom	excluded: buildx instances, attestations and cache export
+buildx build --ulimit	phase 6
+buildx create	excluded: buildx builder instances and records
+buildx dap	excluded: buildx builder instances and records
+buildx dial-stdio	excluded: buildx builder instances and records
+buildx du --builder	excluded: buildx instances, attestations and cache export
+buildx du --debug -D	excluded: buildx instances, attestations and cache export
+buildx du --filter	phase 6
+buildx du --format	phase 6
+buildx du --timeout	excluded: buildx instances, attestations and cache export
+buildx du --verbose	phase 6
+buildx history	excluded: buildx builder instances and records
+buildx imagetools	excluded: buildx builder instances and records
+buildx inspect	excluded: buildx builder instances and records
+buildx ls	excluded: buildx builder instances and records
+buildx policy	excluded: buildx builder instances and records
+buildx prune --builder	excluded: buildx instances, attestations and cache export
+buildx prune --debug -D	excluded: buildx instances, attestations and cache export
+buildx prune --filter	phase 6
+buildx prune --max-used-space	phase 6
+buildx prune --min-free-space	phase 6
+buildx prune --reserved-space	phase 6
+buildx prune --timeout	excluded: buildx instances, attestations and cache export
+buildx prune --verbose	phase 6
+buildx replay	excluded: buildx builder instances and records
+buildx rm	excluded: buildx builder instances and records
+buildx stop	excluded: buildx builder instances and records
+buildx use	excluded: buildx builder instances and records
+buildx version	excluded: buildx builder instances and records
+checkpoint	phase 6
+commit	phase 3
+compose --all-resources	phase 5
+compose --ansi	phase 5
+compose --compatibility	phase 5
+compose --dry-run	phase 5
+compose --env-file	phase 5
+compose --parallel	phase 5
+compose --profile	phase 5
+compose --progress	phase 5
+compose attach	phase 5
+compose bridge	excluded: model converter
+compose build --build-arg	phase 5
+compose build --builder	phase 5
+compose build --check	phase 5
+compose build --dry-run	phase 5
+compose build --memory -m	phase 5
+compose build --no-cache	phase 5
+compose build --print	phase 5
+compose build --provenance	phase 5
+compose build --pull	phase 5
+compose build --push	phase 5
+compose build --quiet -q	phase 5
+compose build --sbom	phase 5
+compose build --ssh	phase 5
+compose build --with-dependencies	phase 5
+compose commit	phase 5
+compose config	phase 5
+compose cp	phase 5
+compose create	phase 5
+compose down --dry-run	phase 5
+compose down --remove-orphans	phase 5
+compose down --rmi	phase 5
+compose down --timeout -t	phase 5
+compose events	phase 5
+compose exec	phase 5
+compose export	phase 5
+compose images	phase 5
+compose kill	phase 5
+compose logs --dry-run	phase 5
+compose logs --index	phase 5
+compose logs --no-log-prefix	phase 5
+compose logs --since	phase 5
+compose logs --timestamps -t	phase 5
+compose logs --until	phase 5
+compose ls --all -a	phase 5
+compose ls --dry-run	phase 5
+compose ls --filter	phase 5
+compose ls --format	phase 5
+compose ls --quiet -q	phase 5
+compose pause	phase 5
+compose port	phase 5
+compose ps --all -a	phase 5
+compose ps --dry-run	phase 5
+compose ps --filter	phase 5
+compose ps --format	phase 5
+compose ps --no-trunc	phase 5
+compose ps --orphans	phase 5
+compose ps --quiet -q	phase 5
+compose ps --services	phase 5
+compose ps --status	phase 5
+compose publish	phase 5
+compose pull --dry-run	phase 5
+compose pull --ignore-pull-failures	phase 5
+compose pull --include-deps	phase 5
+compose pull --policy	phase 5
+compose pull --quiet -q	phase 5
+compose push	phase 5
+compose restart --dry-run	phase 5
+compose restart --no-deps	phase 5
+compose restart --timeout -t	phase 5
+compose rm	phase 5
+compose run --cap-add	phase 5
+compose run --cap-drop	phase 5
+compose run --dry-run	phase 5
+compose run --env-from-file	phase 5
+compose run --interactive -i	phase 5
+compose run --label -l	phase 5
+compose run --no-recreate	phase 5
+compose run --publish -p	phase 5
+compose run --pull	phase 5
+compose run --quiet -q	phase 5
+compose run --quiet-build	phase 5
+compose run --quiet-pull	phase 5
+compose run --remove-orphans	phase 5
+compose run --use-aliases	phase 5
+compose run --volume -v	phase 5
+compose scale	phase 5
+compose start --dry-run	phase 5
+compose start --wait	phase 5
+compose start --wait-timeout	phase 5
+compose stats	phase 5
+compose stop --dry-run	phase 5
+compose stop --timeout -t	phase 5
+compose top	phase 5
+compose unpause	phase 5
+compose up --abort-on-container-exit	phase 5
+compose up --abort-on-container-failure	phase 5
+compose up --always-recreate-deps	phase 5
+compose up --attach	phase 5
+compose up --attach-dependencies	phase 5
+compose up --dry-run	phase 5
+compose up --exit-code-from	phase 5
+compose up --menu	phase 5
+compose up --no-attach	phase 5
+compose up --no-build	phase 5
+compose up --no-log-prefix	phase 5
+compose up --no-recreate	phase 5
+compose up --no-start	phase 5
+compose up --pull	phase 5
+compose up --quiet-build	phase 5
+compose up --quiet-pull	phase 5
+compose up --remove-orphans	phase 5
+compose up --renew-anon-volumes -V	phase 5
+compose up --scale	phase 5
+compose up --timeout -t	phase 5
+compose up --timestamps	phase 5
+compose up --wait	phase 5
+compose up --wait-timeout	phase 5
+compose up --watch -w	phase 5
+compose up --yes -y	phase 5
+compose version	phase 5
+compose volumes	phase 5
+compose wait	phase 5
+compose watch	phase 5
+config	excluded: swarm
+container attach --detach-keys	phase 2
+container attach --no-stdin	phase 2
+container attach --sig-proxy	phase 2
+container commit	phase 3
+container cp	phase 3
+container create --annotation	phase 2
+container create --attach -a	phase 2
+container create --blkio-weight	phase 2
+container create --blkio-weight-device	phase 2
+container create --cgroup-parent	phase 2
+container create --cgroupns	phase 2
+container create --cidfile	phase 2
+container create --cpu-count	excluded: Windows only
+container create --cpu-percent	excluded: Windows only
+container create --cpu-period	phase 2
+container create --cpu-quota	phase 2
+container create --cpu-rt-period	excluded: cgroup v1 only
+container create --cpu-rt-runtime	excluded: cgroup v1 only
+container create --cpu-shares -c	phase 2
+container create --cpuset-cpus	phase 2
+container create --cpuset-mems	phase 2
+container create --device-cgroup-rule	phase 2
+container create --device-read-bps	phase 2
+container create --device-read-iops	phase 2
+container create --device-write-bps	phase 2
+container create --device-write-iops	phase 2
+container create --dns	phase 2
+container create --dns-option	phase 2
+container create --dns-search	phase 2
+container create --domainname	phase 2
+container create --expose	phase 2
+container create --gpus	excluded: no GPU runtime
+container create --hostname -h	phase 2
+container create --init	phase 2
+container create --io-maxbandwidth	excluded: Windows only
+container create --io-maxiops	excluded: Windows only
+container create --ip	phase 4
+container create --ip6	phase 4
+container create --ipc	phase 2
+container create --isolation	excluded: Windows only
+container create --label-file	phase 2
+container create --link	phase 4
+container create --link-local-ip	phase 4
+container create --log-driver	excluded: one log driver
+container create --log-opt	excluded: one log driver
+container create --mac-address	phase 4
+container create --memory-reservation	phase 2
+container create --memory-swap	phase 2
+container create --memory-swappiness	excluded: cgroup v1 only
+container create --mount	phase 2
+container create --network-alias	phase 4
+container create --oom-kill-disable	excluded: cgroup v1 only
+container create --oom-score-adj	phase 2
+container create --pid	phase 2
+container create --pids-limit	phase 2
+container create --privileged	phase 2
+container create --publish-all -P	phase 2
+container create --quiet -q	phase 2
+container create --read-only	phase 2
+container create --runtime	excluded: hullr has one runtime
+container create --security-opt	phase 2
+container create --stop-signal	phase 2
+container create --stop-timeout	phase 2
+container create --storage-opt	excluded: one storage driver
+container create --sysctl	phase 2
+container create --ulimit	phase 2
+container create --umask	phase 2
+container create --use-api-socket	excluded: Docker Engine API
+container create --userns	phase 2
+container create --uts	phase 2
+container create --volume-driver	excluded: only local volumes
+container create --volumes-from	phase 2
+container diff	phase 3
+container exec --detach-keys	phase 2
+container exec --privileged	phase 2
+container export	phase 3
+container logs --details	excluded: one log driver
+container pause	phase 2
+container rm --link -l	phase 4
+container run --annotation	phase 2
+container run --attach -a	phase 2
+container run --blkio-weight	phase 2
+container run --blkio-weight-device	phase 2
+container run --cgroup-parent	phase 2
+container run --cgroupns	phase 2
+container run --cidfile	phase 2
+container run --cpu-count	excluded: Windows only
+container run --cpu-percent	excluded: Windows only
+container run --cpu-period	phase 2
+container run --cpu-quota	phase 2
+container run --cpu-rt-period	excluded: cgroup v1 only
+container run --cpu-rt-runtime	excluded: cgroup v1 only
+container run --cpu-shares -c	phase 2
+container run --cpuset-cpus	phase 2
+container run --cpuset-mems	phase 2
+container run --detach-keys	phase 2
+container run --device-cgroup-rule	phase 2
+container run --device-read-bps	phase 2
+container run --device-read-iops	phase 2
+container run --device-write-bps	phase 2
+container run --device-write-iops	phase 2
+container run --dns	phase 2
+container run --dns-option	phase 2
+container run --dns-search	phase 2
+container run --domainname	phase 2
+container run --expose	phase 2
+container run --gpus	excluded: no GPU runtime
+container run --hostname -h	phase 2
+container run --init	phase 2
+container run --io-maxbandwidth	excluded: Windows only
+container run --io-maxiops	excluded: Windows only
+container run --ip	phase 4
+container run --ip6	phase 4
+container run --ipc	phase 2
+container run --isolation	excluded: Windows only
+container run --label-file	phase 2
+container run --link	phase 4
+container run --link-local-ip	phase 4
+container run --log-driver	excluded: one log driver
+container run --log-opt	excluded: one log driver
+container run --mac-address	phase 4
+container run --memory-reservation	phase 2
+container run --memory-swap	phase 2
+container run --memory-swappiness	excluded: cgroup v1 only
+container run --mount	phase 2
+container run --network-alias	phase 4
+container run --oom-kill-disable	excluded: cgroup v1 only
+container run --oom-score-adj	phase 2
+container run --pid	phase 2
+container run --pids-limit	phase 2
+container run --privileged	phase 2
+container run --publish-all -P	phase 2
+container run --quiet -q	phase 2
+container run --read-only	phase 2
+container run --runtime	excluded: hullr has one runtime
+container run --security-opt	phase 2
+container run --sig-proxy	phase 2
+container run --stop-signal	phase 2
+container run --stop-timeout	phase 2
+container run --storage-opt	excluded: one storage driver
+container run --sysctl	phase 2
+container run --ulimit	phase 2
+container run --umask	phase 2
+container run --use-api-socket	excluded: Docker Engine API
+container run --userns	phase 2
+container run --uts	phase 2
+container run --volume-driver	excluded: only local volumes
+container run --volumes-from	phase 2
+container start --checkpoint	phase 6
+container start --checkpoint-dir	phase 6
+container start --detach-keys	phase 2
+container top	phase 2
+container unpause	phase 2
+container update	phase 2
+context	phase 6
+cp	phase 3
+create --annotation	phase 2
+create --attach -a	phase 2
+create --blkio-weight	phase 2
+create --blkio-weight-device	phase 2
+create --cgroup-parent	phase 2
+create --cgroupns	phase 2
+create --cidfile	phase 2
+create --cpu-count	excluded: Windows only
+create --cpu-percent	excluded: Windows only
+create --cpu-period	phase 2
+create --cpu-quota	phase 2
+create --cpu-rt-period	excluded: cgroup v1 only
+create --cpu-rt-runtime	excluded: cgroup v1 only
+create --cpu-shares -c	phase 2
+create --cpuset-cpus	phase 2
+create --cpuset-mems	phase 2
+create --device-cgroup-rule	phase 2
+create --device-read-bps	phase 2
+create --device-read-iops	phase 2
+create --device-write-bps	phase 2
+create --device-write-iops	phase 2
+create --dns	phase 2
+create --dns-option	phase 2
+create --dns-search	phase 2
+create --domainname	phase 2
+create --expose	phase 2
+create --gpus	excluded: no GPU runtime
+create --hostname -h	phase 2
+create --init	phase 2
+create --io-maxbandwidth	excluded: Windows only
+create --io-maxiops	excluded: Windows only
+create --ip	phase 4
+create --ip6	phase 4
+create --ipc	phase 2
+create --isolation	excluded: Windows only
+create --label-file	phase 2
+create --link	phase 4
+create --link-local-ip	phase 4
+create --log-driver	excluded: one log driver
+create --log-opt	excluded: one log driver
+create --mac-address	phase 4
+create --memory-reservation	phase 2
+create --memory-swap	phase 2
+create --memory-swappiness	excluded: cgroup v1 only
+create --mount	phase 2
+create --network-alias	phase 4
+create --oom-kill-disable	excluded: cgroup v1 only
+create --oom-score-adj	phase 2
+create --pid	phase 2
+create --pids-limit	phase 2
+create --privileged	phase 2
+create --publish-all -P	phase 2
+create --quiet -q	phase 2
+create --read-only	phase 2
+create --runtime	excluded: hullr has one runtime
+create --security-opt	phase 2
+create --stop-signal	phase 2
+create --stop-timeout	phase 2
+create --storage-opt	excluded: one storage driver
+create --sysctl	phase 2
+create --ulimit	phase 2
+create --umask	phase 2
+create --use-api-socket	excluded: Docker Engine API
+create --userns	phase 2
+create --uts	phase 2
+create --volume-driver	excluded: only local volumes
+create --volumes-from	phase 2
+diff	phase 3
+exec --detach-keys	phase 2
+exec --privileged	phase 2
+export	phase 3
+history	phase 3
+image build --add-host	phase 6
+image build --annotation	excluded: buildx instances, attestations and cache export
+image build --attest	excluded: buildx instances, attestations and cache export
+image build --build-context	phase 6
+image build --builder	excluded: buildx instances, attestations and cache export
+image build --cache-from	excluded: buildx instances, attestations and cache export
+image build --cache-to	excluded: buildx instances, attestations and cache export
+image build --call	phase 6
+image build --cgroup-parent	excluded: buildx instances, attestations and cache export
+image build --check	phase 6
+image build --debug -D	excluded: buildx instances, attestations and cache export
+image build --iidfile	phase 6
+image build --load	excluded: buildx instances, attestations and cache export
+image build --metadata-file	phase 6
+image build --network	phase 6
+image build --no-cache-filter	phase 6
+image build --output -o	phase 6
+image build --policy	excluded: buildx instances, attestations and cache export
+image build --progress	phase 6
+image build --provenance	excluded: buildx instances, attestations and cache export
+image build --push	phase 6
+image build --quiet -q	phase 6
+image build --resource	excluded: buildx instances, attestations and cache export
+image build --sbom	excluded: buildx instances, attestations and cache export
+image build --ulimit	phase 6
+image history	phase 3
+image import	phase 3
+image inspect --platform	phase 3
+image load	phase 3
+image ls --digests	phase 3
+image ls --tree	phase 3
+image pull --all-tags -a	phase 3
+image push --all-tags -a	phase 3
+image push --platform	phase 3
+image rm --no-prune	phase 3
+image rm --platform	phase 3
+image save	phase 3
+images --digests	phase 3
+images --tree	phase 3
+import	phase 3
+load	phase 3
+logs --details	excluded: one log driver
+manifest	phase 3
+network connect	phase 4
+network create	phase 4 (compose creates networks on first use)
+network disconnect	phase 4
+network prune	phase 4
+network rm	phase 4
+node	excluded: swarm
+pause	phase 2
+plugin	excluded: Docker engine plugins
+pull --all-tags -a	phase 3
+push --all-tags -a	phase 3
+push --platform	phase 3
+rm --link -l	phase 4
+rmi --no-prune	phase 3
+rmi --platform	phase 3
+run --annotation	phase 2
+run --attach -a	phase 2
+run --blkio-weight	phase 2
+run --blkio-weight-device	phase 2
+run --cgroup-parent	phase 2
+run --cgroupns	phase 2
+run --cidfile	phase 2
+run --cpu-count	excluded: Windows only
+run --cpu-percent	excluded: Windows only
+run --cpu-period	phase 2
+run --cpu-quota	phase 2
+run --cpu-rt-period	excluded: cgroup v1 only
+run --cpu-rt-runtime	excluded: cgroup v1 only
+run --cpu-shares -c	phase 2
+run --cpuset-cpus	phase 2
+run --cpuset-mems	phase 2
+run --detach-keys	phase 2
+run --device-cgroup-rule	phase 2
+run --device-read-bps	phase 2
+run --device-read-iops	phase 2
+run --device-write-bps	phase 2
+run --device-write-iops	phase 2
+run --dns	phase 2
+run --dns-option	phase 2
+run --dns-search	phase 2
+run --domainname	phase 2
+run --expose	phase 2
+run --gpus	excluded: no GPU runtime
+run --hostname -h	phase 2
+run --init	phase 2
+run --io-maxbandwidth	excluded: Windows only
+run --io-maxiops	excluded: Windows only
+run --ip	phase 4
+run --ip6	phase 4
+run --ipc	phase 2
+run --isolation	excluded: Windows only
+run --label-file	phase 2
+run --link	phase 4
+run --link-local-ip	phase 4
+run --log-driver	excluded: one log driver
+run --log-opt	excluded: one log driver
+run --mac-address	phase 4
+run --memory-reservation	phase 2
+run --memory-swap	phase 2
+run --memory-swappiness	excluded: cgroup v1 only
+run --mount	phase 2
+run --network-alias	phase 4
+run --oom-kill-disable	excluded: cgroup v1 only
+run --oom-score-adj	phase 2
+run --pid	phase 2
+run --pids-limit	phase 2
+run --privileged	phase 2
+run --publish-all -P	phase 2
+run --quiet -q	phase 2
+run --read-only	phase 2
+run --runtime	excluded: hullr has one runtime
+run --security-opt	phase 2
+run --sig-proxy	phase 2
+run --stop-signal	phase 2
+run --stop-timeout	phase 2
+run --storage-opt	excluded: one storage driver
+run --sysctl	phase 2
+run --ulimit	phase 2
+run --umask	phase 2
+run --use-api-socket	excluded: Docker Engine API
+run --userns	phase 2
+run --uts	phase 2
+run --volume-driver	excluded: only local volumes
+run --volumes-from	phase 2
+save	phase 3
+secret	excluded: swarm
+service	excluded: swarm
+stack	excluded: swarm
+start --checkpoint	phase 6
+start --checkpoint-dir	phase 6
+start --detach-keys	phase 2
+swarm	excluded: swarm
+top	phase 2
+unpause	phase 2
+update	phase 2
+volume create --availability	excluded: swarm cluster volumes
+volume create --group	excluded: swarm cluster volumes
+volume create --limit-bytes	excluded: swarm cluster volumes
+volume create --opt -o	phase 6: volume driver options
+volume create --required-bytes	excluded: swarm cluster volumes
+volume create --scope	excluded: swarm cluster volumes
+volume create --secret	excluded: swarm cluster volumes
+volume create --sharing	excluded: swarm cluster volumes
+volume create --topology-preferred	excluded: swarm cluster volumes
+volume create --topology-required	excluded: swarm cluster volumes
+volume create --type	excluded: swarm cluster volumes
+volume ls --cluster	excluded: swarm cluster volumes
+volume update	excluded: swarm cluster volumes
+build --shm-size	phase 6
+builder build --shm-size	phase 6
+buildx build --shm-size	phase 6
+image build --shm-size	phase 6

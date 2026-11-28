@@ -1,0 +1,55 @@
+# A typical project: two built services, one pulled, plus the common key forms.
+version: "3.8"
+
+x-env: &env
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+
+services:
+  web:
+    build: ./web
+    ports:
+      - "${WEB_PORT}:8000"
+    environment:
+      <<: *env
+      GREETING: hello ${WHO}
+    volumes:
+      - ./web:/mnt/web:ro
+      - data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+      tracing:
+        condition: service_started
+        required: false
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ./worker
+      dockerfile: Dockerfile.worker
+      target: final
+      args:
+        WORD: from-compose
+    depends_on: [db]
+
+  inline:
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM alpine:3.20
+        CMD ["echo", "inline-ok"]
+
+  db:
+    image: alpine:3.20
+    command: sh -c "touch /tmp/ready; sleep 600"
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/ready"]
+      interval: 1s
+      retries: 20
+
+  tracing:
+    image: alpine:3.20
+    profiles: [debug]
+
+volumes:
+  data:
