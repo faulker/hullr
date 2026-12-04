@@ -71,15 +71,12 @@ jobs:
     if: always() && (needs.resolve-version.result == 'success' || needs.resolve-version.result == 'skipped')
     env:
       RELEASE_TAG: ${{ needs.resolve-version.outputs.new_tag || github.ref_name }}
-      # Apple signing inputs. Lifted into env so the macOS-only steps can test
-      # for them in `if:` conditions; when they're unset the build still ships
-      # the ad-hoc signature from build.sh, so forks and first runs work.
-      APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
-      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-      APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
-      APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
-      APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+      # Only "is Apple signing configured" flags live at job level, so `if:` can
+      # test them. The secrets go on the steps that use them, so tests and
+      # build.sh never see them. When unset the build ships build.sh's ad-hoc
+      # signature, so forks and first runs still work.
+      HAS_APPLE_SIGNING: ${{ secrets.APPLE_CERTIFICATE_P12 != '' }}
+      HAS_APPLE_NOTARY: ${{ secrets.APPLE_NOTARY_KEY != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -181,7 +178,10 @@ jobs:
           fi
 
       - name: Import Apple signing certificate
-        if: runner.os == 'macOS' && env.APPLE_CERTIFICATE_P12 != ''
+        if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
+        env:
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
         run: |
           set -euo pipefail
           # A throwaway keychain, unlocked for this job only, keeps the key out of
@@ -216,7 +216,9 @@ jobs:
       # build.sh ad-hoc signs hullr. Replace that with a Developer ID signature
       # that keeps the virtualization entitlement (the VM won't boot without it).
       - name: Sign binary
-        if: runner.os == 'macOS' && env.APPLE_CERTIFICATE_P12 != ''
+        if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
           set -euo pipefail
           BIN="$DIST/bin/hullr"
@@ -234,7 +236,11 @@ jobs:
       # submission. A bare executable can't be stapled; Gatekeeper looks the
       # ticket up online by the signature's hash.
       - name: Notarize binary
-        if: runner.os == 'macOS' && env.APPLE_CERTIFICATE_P12 != '' && env.APPLE_NOTARY_KEY != ''
+        if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true' && env.HAS_APPLE_NOTARY == 'true'
+        env:
+          APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
         run: |
           set -euo pipefail
           KEY="$RUNNER_TEMP/notary.p8"
@@ -252,7 +258,7 @@ jobs:
       - name: Report signing status
         if: runner.os == 'macOS'
         run: |
-          if [ -n "${APPLE_CERTIFICATE_P12:-}" ]; then
+          if [ "$HAS_APPLE_SIGNING" = "true" ]; then
             codesign --display --verbose=2 "$DIST/bin/hullr" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
           else
             echo "APPLE_CERTIFICATE_P12 is not set: ${{ matrix.target }} is ad-hoc signed only." \
@@ -280,7 +286,7 @@ jobs:
       # Runs even when an earlier step failed, so a signing key never outlives
       # the job that used it.
       - name: Remove signing keychain
-        if: always() && runner.os == 'macOS' && env.APPLE_CERTIFICATE_P12 != ''
+        if: always() && runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
         run: security delete-keychain "$KEYCHAIN" || true
 
   release:
