@@ -64,11 +64,36 @@ jobs:
           echo "new_tag=$NEW_TAG" >> "$GITHUB_OUTPUT"
           echo "Bumping $LATEST_TAG -> $NEW_TAG ($BUMP_TYPE)"
 
+  # Tests run once here instead of in every build target. A failure stops
+  # all builds before any runner time is spent on them.
+  test:
+    name: Test
+    runs-on: ubuntu-22.04
+    needs: [resolve-version]
+    if: always() && (needs.resolve-version.result == 'success' || needs.resolve-version.result == 'skipped')
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry and build output
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: test
+
+      - name: Run tests
+        run: |
+          set -euo pipefail
+          cargo test --workspace --locked
+          bash tests/build_sh_test.sh
+
   build:
     name: Build ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
-    needs: [resolve-version]
-    if: always() && (needs.resolve-version.result == 'success' || needs.resolve-version.result == 'skipped')
+    needs: [resolve-version, test]
+    if: always() && needs.test.result == 'success' && (needs.resolve-version.result == 'success' || needs.resolve-version.result == 'skipped')
     env:
       RELEASE_TAG: ${{ needs.resolve-version.outputs.new_tag || github.ref_name }}
       # Only "is Apple signing configured" flags live at job level, so `if:` can
@@ -152,12 +177,6 @@ jobs:
           # build.sh uses --locked, so refresh the workspace crates' lock entries.
           cargo update --workspace
           echo "Building ${RELEASE_TAG} (Cargo.toml version=${STAMPED})"
-
-      - name: Run tests
-        run: |
-          set -euo pipefail
-          cargo test --workspace --locked
-          bash tests/build_sh_test.sh
 
       - name: Build
         run: ./build.sh release ${{ matrix.os }} --arch ${{ matrix.arch }}
