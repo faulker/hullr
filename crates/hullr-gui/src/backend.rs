@@ -248,7 +248,8 @@ impl Backend {
         let p = self.progress(op);
         self.rt.spawn(async move {
             let note = move |message: String| p(Progress::Status { message });
-            let r = hullr_update::install(&rel, &note).await.map_err(|e| format!("{e:#}"));
+            // The CLI also restarts the daemon or VM this UI talks to.
+            let r = hullr_update::install_via_cli(&note).await.map(|()| rel.version).map_err(|e| format!("{e:#}"));
             let result = r.as_ref().map(|v| format!("Updated to {v}. {}", hullr_update::restart_hint())).map_err(Clone::clone);
             out.send(Event::UpdateInstalled(r));
             out.send(Event::Done { op: Some(op), result, then: Then::Nothing });

@@ -71,9 +71,14 @@ hullr update --check    # only say whether a newer release is out
 hullr update --yes      # install without asking (scripts)
 ```
 
-Releases come from [github.com/faulker/hullr](https://github.com/faulker/hullr/releases). The archive for your platform is checked against the release's `checksums-sha256.txt`, then the `hullr` binary (and on macOS the VM kernel and initrd in `../share/hullr/vm`) is replaced in place. If hullr lives somewhere you can't write, run it with `sudo`. A running daemon or VM keeps the old version until you restart it (`hullr daemon stop && hullr daemon start`, or `hullr vm stop && hullr vm start`).
+Releases come from [github.com/faulker/hullr](https://github.com/faulker/hullr/releases). The archive for your platform is checked against the release's `checksums-sha256.txt`, then the `hullr` binary (and on macOS the VM kernel and initrd in `../share/hullr/vm`) is replaced in place. If hullr lives somewhere you can't write, run it with `sudo`.
 
-The TUI and GUI check once when you open the System tab. In the TUI press `u` there to install (or check again); the GUI has an **Update** button in the Updates card.
+Running services are handled for you. Before asking, `hullr update` says what it will restart, then stops it, installs, and starts it again (even if the install failed, so you're never left without it):
+
+- **Linux:** a daemon from `hullr daemon start`, or a systemd unit from `hullr daemon install` that runs this binary. Containers keep running. A system unit needs `sudo hullr update`.
+- **macOS:** the VM (through its launchd agent if installed). Stopping it stops the containers inside, so the running ones are listed first; ones with a restart policy start again with the VM.
+
+The TUI and GUI check once when you open the System tab. In the TUI press `u` there to install (or check again); the GUI has an **Update** button in the Updates card. Both run `hullr update --yes` and show its output, and reconnect once the service is back. They pass on `HULLR_SOCKET` but not a `--socket` flag. Reopen them afterwards to use the new version yourself.
 
 ## Workspace layout
 

@@ -131,13 +131,67 @@ pub fn find_checksum(sums: &str, name: &str) -> Option<String> {
     })
 }
 
-/// What to tell the user after an install: what needs restarting.
+/// What to tell the user after an install. `hullr update` restarts the
+/// daemon or VM itself; only open TUI or GUI windows keep the old version.
 pub fn restart_hint() -> &'static str {
+    "Restart any open hullr TUI or GUI to use it."
+}
+
+/// What an update does to running services, for confirm prompts.
+pub fn service_note() -> &'static str {
     if cfg!(target_os = "macos") {
-        "Restart hullr to use it. The VM keeps the old engine until it restarts: hullr vm stop && hullr vm start"
+        "The hullr VM restarts, so running containers stop (ones with a restart policy come back)."
     } else {
-        "Restart hullr to use it. A running daemon keeps the old version until it restarts: hullr daemon stop && hullr daemon start"
+        "A running hullr daemon restarts; containers keep running."
     }
+}
+
+/// Run `exe update --yes` and pass each line it prints to `note`. This is
+/// how the TUI and GUI update: the CLI stops and restarts the daemon or VM
+/// they are connected to. On failure the error is the last line printed.
+pub async fn run_cli(exe: &Path, note: &(dyn Fn(String) + Send + Sync)) -> Result<()> {
+    use std::process::Stdio;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let mut child = tokio::process::Command::new(exe)
+        .args(["update", "--yes", "--no-color"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .with_context(|| format!("cannot run {}", exe.display()))?;
+    let mut out = BufReader::new(child.stdout.take().context("no stdout")?).lines();
+    let mut err = BufReader::new(child.stderr.take().context("no stderr")?).lines();
+    let (mut out_done, mut err_done) = (false, false);
+    let mut last = String::new();
+    while !(out_done && err_done) {
+        let line = tokio::select! {
+            l = out.next_line(), if !out_done => l.unwrap_or(None).or_else(|| { out_done = true; None }),
+            l = err.next_line(), if !err_done => l.unwrap_or(None).or_else(|| { err_done = true; None }),
+        };
+        if let Some(l) = line {
+            let l = l.trim().to_string();
+            if !l.is_empty() {
+                last = l.clone();
+                note(l);
+            }
+        }
+    }
+    let status = child.wait().await.context("waiting for hullr update")?;
+    if status.success() {
+        return Ok(());
+    }
+    let last = last.strip_prefix("Error: ").unwrap_or(&last);
+    if last.is_empty() {
+        bail!("hullr update exited with {status}");
+    }
+    bail!("{last}")
+}
+
+/// [`run_cli`] with this process's own binary.
+pub async fn install_via_cli(note: &(dyn Fn(String) + Send + Sync)) -> Result<()> {
+    let exe = std::env::current_exe().context("cannot find the running hullr binary")?;
+    run_cli(&exe, note).await
 }
 
 /// HTTP client with a generic user agent (GitHub requires one).

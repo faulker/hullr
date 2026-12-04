@@ -6,6 +6,7 @@ mod containers;
 mod daemon;
 mod images;
 mod inspect;
+mod services;
 mod system;
 mod update;
 mod vm;
@@ -22,7 +23,7 @@ pub async fn run(cli: Cli) -> Result<i32> {
     match cli.command {
         Command::Daemon(c) => return daemon::run(c, &g).await,
         Command::Vm(c) => return vm::run(c).await,
-        Command::Update(a) => return update::run(a).await,
+        Command::Update(a) => return update::run(a, &g).await,
         Command::System(crate::cli::SystemCmd::Emulation(crate::cli::EmulationCmd::Enable)) => {
             return system::emulation_enable(&g).await
         }

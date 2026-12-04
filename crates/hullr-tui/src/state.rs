@@ -923,7 +923,12 @@ impl App {
         match &self.updates {
             hullr_update::Status::Available(rel) => {
                 self.modal = Modal::Confirm {
-                    prompt: format!("Update hullr {} to {}?", hullr_update::CURRENT, rel.version),
+                    prompt: format!(
+                        "Update hullr {} to {}? {}",
+                        hullr_update::CURRENT,
+                        rel.version,
+                        hullr_update::service_note()
+                    ),
                     yes: Cmd::InstallUpdate(rel.clone()),
                 }
             }
@@ -1242,7 +1247,8 @@ mod tests {
         app.update(key('5'));
         app.update(Msg::UpdateChecked(Ok(Some(release("9.0.0")))));
         app.update(key('u'));
-        assert!(matches!(&app.modal, Modal::Confirm { prompt, .. } if prompt.contains("to 9.0.0")));
+        assert!(matches!(&app.modal, Modal::Confirm { prompt, .. }
+            if prompt.contains("to 9.0.0") && prompt.contains(hullr_update::service_note())));
         let cmds = app.update(key('y'));
         assert!(cmds.contains(&Cmd::InstallUpdate(release("9.0.0"))));
         assert!(matches!(&app.updates, hullr_update::Status::Installing(_)));

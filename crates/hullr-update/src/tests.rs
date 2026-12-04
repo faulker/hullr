@@ -130,3 +130,38 @@ async fn installs_latest_release_from_github() {
         assert!(dir.path().join("share/hullr/vm/kernel").is_file());
     }
 }
+
+/// Write an executable `sh` script that stands in for `hullr`.
+fn fake_hullr(dir: &Path, body: &str) -> PathBuf {
+    let p = dir.join("hullr");
+    std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    p
+}
+
+#[tokio::test]
+async fn run_cli_streams_lines_and_passes_flags() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = fake_hullr(dir.path(), "echo \"args: $*\"\necho stopping >&2\necho done");
+    let lines = std::sync::Mutex::new(Vec::new());
+    run_cli(&exe, &|l| lines.lock().unwrap().push(l)).await.unwrap();
+    let lines = lines.into_inner().unwrap();
+    assert!(lines.contains(&"args: update --yes --no-color".to_string()), "{lines:?}");
+    assert!(lines.contains(&"stopping".to_string()) && lines.contains(&"done".to_string()));
+}
+
+#[tokio::test]
+async fn run_cli_failure_reports_last_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = fake_hullr(dir.path(), "echo working\necho 'Error: permission denied' >&2\nexit 1");
+    let err = run_cli(&exe, &|_| {}).await.unwrap_err().to_string();
+    assert_eq!(err, "permission denied");
+    let exe = fake_hullr(dir.path(), "exit 3");
+    assert!(run_cli(&exe, &|_| {}).await.unwrap_err().to_string().contains("exited"));
+}
+
+#[test]
+fn notes_mention_services() {
+    assert!(service_note().contains("restart"));
+    assert!(restart_hint().contains("TUI or GUI"));
+}

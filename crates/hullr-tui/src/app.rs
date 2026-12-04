@@ -351,7 +351,8 @@ impl Runtime {
                 tokio::spawn(async move {
                     let p = progress_fn(&tx);
                     let note = move |message: String| p(Progress::Status { message });
-                    let r = hullr_update::install(&rel, &note).await.map_err(|e| format!("{e:#}"));
+                    // The CLI also restarts the daemon or VM this UI talks to.
+                    let r = hullr_update::install_via_cli(&note).await.map(|()| rel.version).map_err(|e| format!("{e:#}"));
                     let _ = tx.send(Msg::UpdateInstalled(r));
                 });
             }

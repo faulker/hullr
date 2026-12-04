@@ -659,9 +659,10 @@ impl Confirm {
                 format!("Bring down '{project}'? Its containers are stopped and removed.")
             }
             Confirm::Update(rel) => format!(
-                "Update hullr {} to {}? The new version is used once hullr restarts.",
+                "Update hullr {} to {}? {} This window keeps the old version until you reopen it.",
                 hullr_update::CURRENT,
-                rel.version
+                rel.version,
+                hullr_update::service_note()
             ),
         }
     }
@@ -1350,6 +1351,7 @@ mod tests {
         let rel = hullr_update::Release { version: hullr_update::Version(9, 0, 0), tag: "v9.0.0".into(), url: String::new(), assets: vec![] };
         assert_eq!(Confirm::Update(rel.clone()).button(), "Update");
         assert!(Confirm::Update(rel.clone()).message().contains("to 9.0.0"));
+        assert!(Confirm::Update(rel.clone()).message().contains(hullr_update::service_note()));
         assert!(!Confirm::Update(rel).destructive());
         assert!(Confirm::Prune { deep: false }.destructive());
         assert!(Confirm::Prune { deep: true }.message().contains("Deep prune"));

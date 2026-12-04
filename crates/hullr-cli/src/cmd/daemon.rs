@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 #[cfg(not(target_os = "macos"))]
 use std::time::Duration;
 
-fn socket(g: &Global, p: &Paths) -> PathBuf {
+pub(super) fn socket(g: &Global, p: &Paths) -> PathBuf {
     g.socket.clone().unwrap_or_else(|| p.socket())
 }
 
@@ -75,14 +75,14 @@ async fn run_foreground(paths: &Paths, g: &Global, listen: Vec<String>) -> Resul
 }
 
 #[cfg(target_os = "macos")]
-async fn start(paths: &Paths, _g: &Global) -> Result<i32> {
+pub(super) async fn start(paths: &Paths, _g: &Global) -> Result<i32> {
     let sock = hullr_vm::ensure_running(paths, &exe()).await?;
     println!("hullr VM running; API at {}", sock.display());
     Ok(0)
 }
 
 #[cfg(not(target_os = "macos"))]
-async fn start(paths: &Paths, g: &Global) -> Result<i32> {
+pub(super) async fn start(paths: &Paths, g: &Global) -> Result<i32> {
     use std::os::unix::process::CommandExt;
     let sock = socket(g, paths);
     let client = hullr_api::Client::new(&sock);
@@ -117,14 +117,14 @@ async fn start(paths: &Paths, g: &Global) -> Result<i32> {
 }
 
 #[cfg(target_os = "macos")]
-async fn stop(paths: &Paths, _g: &Global) -> Result<i32> {
+pub(super) async fn stop(paths: &Paths, _g: &Global) -> Result<i32> {
     hullr_vm::stop(paths).await?;
     println!("hullr VM stopped");
     Ok(0)
 }
 
 #[cfg(not(target_os = "macos"))]
-async fn stop(paths: &Paths, g: &Global) -> Result<i32> {
+pub(super) async fn stop(paths: &Paths, g: &Global) -> Result<i32> {
     let Ok(pid) = std::fs::read_to_string(paths.daemon_pid()) else {
         println!("not running");
         return Ok(0);
@@ -195,7 +195,7 @@ impl Service {
         Ok(())
     }
 
-    fn unit(&self) -> String {
+    pub(super) fn unit(&self) -> String {
         format!("{}.service", self.name)
     }
 
@@ -213,7 +213,7 @@ impl Service {
     }
 
     /// Run `systemctl [--user] <args>`.
-    fn systemctl(&self, args: &[&str]) -> Result<()> {
+    pub(super) fn systemctl(&self, args: &[&str]) -> Result<()> {
         let mut a: Vec<&str> = if self.system { vec![] } else { vec!["--user"] };
         a.extend(args);
         sh("systemctl", &a)
@@ -252,7 +252,7 @@ pub fn systemd_unit(exe: &Path, system: bool, run_as: Option<&str>, group: Optio
 
 /// Escape a unit file value: `%` and `$` are doubled so systemd doesn't
 /// expand them, and values with spaces, quotes or backslashes are quoted.
-fn quote(s: &str) -> String {
+pub(super) fn quote(s: &str) -> String {
     let escaped = s.replace('%', "%%").replace('$', "$$");
     if escaped.chars().any(|c| c.is_whitespace() || c == '"' || c == '\'' || c == '\\') {
         format!("\"{}\"", escaped.replace('\\', "\\\\").replace('"', "\\\""))
@@ -305,7 +305,7 @@ pub fn group_exists(group: &str) -> Result<()> {
     Ok(())
 }
 
-fn sh(cmd: &str, args: &[&str]) -> Result<()> {
+pub(super) fn sh(cmd: &str, args: &[&str]) -> Result<()> {
     let st = std::process::Command::new(cmd).args(args).status().with_context(|| format!("running {cmd}"))?;
     if !st.success() {
         bail!("`{cmd} {}` failed", args.join(" "));
