@@ -32,7 +32,11 @@ impl Version {
         let s = s.trim().trim_start_matches('v');
         let core = s.split(['-', '+']).next()?;
         let mut it = core.split('.').map(|p| p.parse::<u64>().ok());
-        let v = Version(it.next()??, it.next().flatten().unwrap_or(0), it.next().flatten().unwrap_or(0));
+        let v = Version(
+            it.next()??,
+            it.next().flatten().unwrap_or(0),
+            it.next().flatten().unwrap_or(0),
+        );
         Some(v)
     }
 
@@ -98,8 +102,14 @@ struct GhRelease {
 /// Turn the GitHub API's release JSON into a [`Release`].
 pub fn parse_release(json: &str) -> Result<Release> {
     let r: GhRelease = serde_json::from_str(json).context("unexpected reply from GitHub")?;
-    let version = Version::parse(&r.tag_name).ok_or_else(|| anyhow!("release tag '{}' is not a version", r.tag_name))?;
-    Ok(Release { version, tag: r.tag_name, url: r.html_url, assets: r.assets })
+    let version = Version::parse(&r.tag_name)
+        .ok_or_else(|| anyhow!("release tag '{}' is not a version", r.tag_name))?;
+    Ok(Release {
+        version,
+        tag: r.tag_name,
+        url: r.html_url,
+        assets: r.assets,
+    })
 }
 
 /// The release target triple for this build, or `None` when no prebuilt
@@ -148,7 +158,8 @@ pub fn service_note() -> &'static str {
 
 /// Run `exe update --yes` and pass each line it prints to `note`. This is
 /// how the TUI and GUI update: the CLI stops and restarts the daemon or VM
-/// they are connected to. On failure the error is the last line printed.
+/// they are connected to. On failure the error is the last stderr line (or the last
+/// stdout line when stderr was empty).
 pub async fn run_cli(exe: &Path, note: &(dyn Fn(String) + Send + Sync)) -> Result<()> {
     use std::process::Stdio;
     use tokio::io::{AsyncBufReadExt, BufReader};
@@ -163,16 +174,22 @@ pub async fn run_cli(exe: &Path, note: &(dyn Fn(String) + Send + Sync)) -> Resul
     let mut out = BufReader::new(child.stdout.take().context("no stdout")?).lines();
     let mut err = BufReader::new(child.stderr.take().context("no stderr")?).lines();
     let (mut out_done, mut err_done) = (false, false);
-    let mut last = String::new();
+    // The two pipes interleave nondeterministically, so track each stream's last line
+    // separately and report stderr's (where errors go) in preference to stdout's.
+    let (mut last_out, mut last_err) = (String::new(), String::new());
     while !(out_done && err_done) {
-        let line = tokio::select! {
-            l = out.next_line(), if !out_done => l.unwrap_or(None).or_else(|| { out_done = true; None }),
-            l = err.next_line(), if !err_done => l.unwrap_or(None).or_else(|| { err_done = true; None }),
+        let (line, is_err) = tokio::select! {
+            l = out.next_line(), if !out_done => (l.unwrap_or(None).or_else(|| { out_done = true; None }), false),
+            l = err.next_line(), if !err_done => (l.unwrap_or(None).or_else(|| { err_done = true; None }), true),
         };
         if let Some(l) = line {
             let l = l.trim().to_string();
             if !l.is_empty() {
-                last = l.clone();
+                if is_err {
+                    last_err = l.clone()
+                } else {
+                    last_out = l.clone()
+                }
                 note(l);
             }
         }
@@ -181,6 +198,11 @@ pub async fn run_cli(exe: &Path, note: &(dyn Fn(String) + Send + Sync)) -> Resul
     if status.success() {
         return Ok(());
     }
+    let last = if last_err.is_empty() {
+        last_out
+    } else {
+        last_err
+    };
     let last = last.strip_prefix("Error: ").unwrap_or(&last);
     if last.is_empty() {
         bail!("hullr update exited with {status}");
@@ -230,11 +252,19 @@ pub async fn check() -> Result<Option<Release>> {
 
 /// Download a URL into memory.
 async fn download(client: &reqwest::Client, url: &str) -> Result<Vec<u8>> {
-    let resp = client.get(url).send().await.with_context(|| format!("cannot download {url}"))?;
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .with_context(|| format!("cannot download {url}"))?;
     if !resp.status().is_success() {
         bail!("download of {url} failed: {}", resp.status());
     }
-    Ok(resp.bytes().await.with_context(|| format!("download of {url} was cut off"))?.to_vec())
+    Ok(resp
+        .bytes()
+        .await
+        .with_context(|| format!("download of {url} was cut off"))?
+        .to_vec())
 }
 
 /// Download, verify and install `release` over this installation. `note`
@@ -247,25 +277,40 @@ pub async fn install(release: &Release, note: &(dyn Fn(String) + Send + Sync)) -
 }
 
 /// [`install`] over the installation whose binary is `exe`.
-pub async fn install_to(release: &Release, exe: PathBuf, note: &(dyn Fn(String) + Send + Sync)) -> Result<Version> {
-    let target = target().ok_or_else(|| anyhow!("no prebuilt hullr is published for this platform; build from source"))?;
+pub async fn install_to(
+    release: &Release,
+    exe: PathBuf,
+    note: &(dyn Fn(String) + Send + Sync),
+) -> Result<Version> {
+    let target = target().ok_or_else(|| {
+        anyhow!("no prebuilt hullr is published for this platform; build from source")
+    })?;
     let name = asset_name(&release.tag, target);
     let find = |n: &str| release.assets.iter().find(|a| a.name == n);
     let archive = find(&name).ok_or_else(|| anyhow!("release {} has no {name}", release.tag))?;
-    let sums = find(CHECKSUMS).ok_or_else(|| anyhow!("release {} has no {CHECKSUMS}", release.tag))?;
+    let sums =
+        find(CHECKSUMS).ok_or_else(|| anyhow!("release {} has no {CHECKSUMS}", release.tag))?;
 
     let http = client()?;
     note(format!("Downloading {name}"));
-    let sums = String::from_utf8_lossy(&download(&http, &sums.browser_download_url).await?).into_owned();
-    let want = find_checksum(&sums, &name).ok_or_else(|| anyhow!("{CHECKSUMS} does not list {name}"))?;
+    let sums =
+        String::from_utf8_lossy(&download(&http, &sums.browser_download_url).await?).into_owned();
+    let want =
+        find_checksum(&sums, &name).ok_or_else(|| anyhow!("{CHECKSUMS} does not list {name}"))?;
     let bytes = download(&http, &archive.browser_download_url).await?;
-    note(format!("Downloaded {:.1} MB, verifying", bytes.len() as f64 / 1e6));
+    note(format!(
+        "Downloaded {:.1} MB, verifying",
+        bytes.len() as f64 / 1e6
+    ));
     let got = hex::encode(Sha256::digest(&bytes));
     if got != want {
         bail!("checksum mismatch for {name}: expected {want}, got {got}; nothing was changed");
     }
 
-    note(format!("Installing into {}", exe.parent().unwrap_or(Path::new("/")).display()));
+    note(format!(
+        "Installing into {}",
+        exe.parent().unwrap_or(Path::new("/")).display()
+    ));
     tokio::task::spawn_blocking(move || install_archive(&bytes, &exe))
         .await
         .context("install task failed")??;
@@ -292,7 +337,10 @@ fn destination(rel: &Path, exe: &Path) -> Option<PathBuf> {
 /// A permission error says what to do about it.
 fn io_err(e: std::io::Error, what: &str, path: &Path) -> anyhow::Error {
     if e.kind() == std::io::ErrorKind::PermissionDenied {
-        anyhow!("cannot {what} {}: permission denied (run the update with sudo)", path.display())
+        anyhow!(
+            "cannot {what} {}: permission denied (run the update with sudo)",
+            path.display()
+        )
     } else {
         anyhow!("cannot {what} {}: {e}", path.display())
     }
@@ -327,22 +375,38 @@ pub fn install_archive(bytes: &[u8], exe: &Path) -> Result<()> {
 /// Write each archive file to a temporary sibling of its destination.
 fn stage(bytes: &[u8], exe: &Path, staged: &mut Vec<(PathBuf, PathBuf)>) -> Result<()> {
     let mut ar = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
-    for entry in ar.entries().context("the release archive is not a .tar.gz")? {
+    for entry in ar
+        .entries()
+        .context("the release archive is not a .tar.gz")?
+    {
         let mut entry = entry.context("the release archive is damaged")?;
         if !entry.header().entry_type().is_file() {
             continue;
         }
-        let path = entry.path().context("bad path in the release archive")?.into_owned();
+        let path = entry
+            .path()
+            .context("bad path in the release archive")?
+            .into_owned();
         // Archives hold one top folder, hullr-<tag>-<target>/.
         let rel: PathBuf = path.components().skip(1).collect();
-        let Some(dest) = destination(&rel, exe) else { continue };
-        let dir = dest.parent().ok_or_else(|| anyhow!("bad destination {}", dest.display()))?;
+        let Some(dest) = destination(&rel, exe) else {
+            continue;
+        };
+        let dir = dest
+            .parent()
+            .ok_or_else(|| anyhow!("bad destination {}", dest.display()))?;
         std::fs::create_dir_all(dir).map_err(|e| io_err(e, "create", dir))?;
         let file_name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("hullr");
         let tmp = dir.join(format!(".{file_name}.update"));
         let mut data = Vec::new();
-        entry.read_to_end(&mut data).context("the release archive is damaged")?;
-        let mode = if dest == exe { 0o755 } else { entry.header().mode().unwrap_or(0o644) & 0o777 };
+        entry
+            .read_to_end(&mut data)
+            .context("the release archive is damaged")?;
+        let mode = if dest == exe {
+            0o755
+        } else {
+            entry.header().mode().unwrap_or(0o644) & 0o777
+        };
         write_file(&tmp, &data, mode).map_err(|e| io_err(e, "write", &tmp))?;
         staged.push((tmp, dest));
     }
@@ -352,7 +416,12 @@ fn stage(bytes: &[u8], exe: &Path, staged: &mut Vec<(PathBuf, PathBuf)>) -> Resu
 /// Write `data` to `path` with `mode` and flush it to disk.
 fn write_file(path: &Path, data: &[u8], mode: u32) -> std::io::Result<()> {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(path)?;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(mode)
+        .open(path)?;
     f.write_all(data)?;
     // The umask may have trimmed the mode.
     f.set_permissions(std::fs::Permissions::from_mode(mode))?;

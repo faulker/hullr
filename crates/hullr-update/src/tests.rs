@@ -10,7 +10,8 @@ fn archive(files: &[(&str, &[u8], u32)]) -> Vec<u8> {
         h.set_size(data.len() as u64);
         h.set_mode(*mode);
         h.set_cksum();
-        b.append_data(&mut h, format!("hullr-v9.9.9-test/{path}"), *data).unwrap();
+        b.append_data(&mut h, format!("hullr-v9.9.9-test/{path}"), *data)
+            .unwrap();
     }
     b.into_inner().unwrap().finish().unwrap()
 }
@@ -43,21 +44,36 @@ fn parses_github_release() {
 #[test]
 fn finds_checksums() {
     let sums = "AABB  hullr-v1.0.0-x86_64-unknown-linux-gnu.tar.gz\nccdd *hullr-v1.0.0-aarch64-apple-darwin.tar.gz\n";
-    assert_eq!(find_checksum(sums, "hullr-v1.0.0-x86_64-unknown-linux-gnu.tar.gz").as_deref(), Some("aabb"));
-    assert_eq!(find_checksum(sums, "hullr-v1.0.0-aarch64-apple-darwin.tar.gz").as_deref(), Some("ccdd"));
+    assert_eq!(
+        find_checksum(sums, "hullr-v1.0.0-x86_64-unknown-linux-gnu.tar.gz").as_deref(),
+        Some("aabb")
+    );
+    assert_eq!(
+        find_checksum(sums, "hullr-v1.0.0-aarch64-apple-darwin.tar.gz").as_deref(),
+        Some("ccdd")
+    );
     assert_eq!(find_checksum(sums, "other.tar.gz"), None);
 }
 
 #[test]
 fn asset_names_match_the_release_workflow() {
-    assert_eq!(asset_name("v1.2.3", "aarch64-apple-darwin"), "hullr-v1.2.3-aarch64-apple-darwin.tar.gz");
-    assert!(target().is_some(), "every CI target has a published archive");
+    assert_eq!(
+        asset_name("v1.2.3", "aarch64-apple-darwin"),
+        "hullr-v1.2.3-aarch64-apple-darwin.tar.gz"
+    );
+    assert!(
+        target().is_some(),
+        "every CI target has a published archive"
+    );
 }
 
 #[test]
 fn destinations_stay_inside_the_install() {
     let exe = Path::new("/opt/hullr/bin/hullr");
-    assert_eq!(destination(Path::new("bin/hullr"), exe), Some(exe.to_path_buf()));
+    assert_eq!(
+        destination(Path::new("bin/hullr"), exe),
+        Some(exe.to_path_buf())
+    );
     assert_eq!(
         destination(Path::new("share/hullr/vm/kernel"), exe),
         Some(PathBuf::from("/opt/hullr/share/hullr/vm/kernel"))
@@ -81,8 +97,14 @@ fn installs_binary_and_vm_files() {
     ]);
     install_archive(&bytes, &exe).unwrap();
     assert_eq!(std::fs::read(&exe).unwrap(), b"new binary");
-    assert_eq!(std::fs::metadata(&exe).unwrap().permissions().mode() & 0o777, 0o755);
-    assert_eq!(std::fs::read(dir.path().join("share/hullr/vm/kernel")).unwrap(), b"kernel");
+    assert_eq!(
+        std::fs::metadata(&exe).unwrap().permissions().mode() & 0o777,
+        0o755
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join("share/hullr/vm/kernel")).unwrap(),
+        b"kernel"
+    );
     assert!(!dir.path().join("README.md").exists());
     // No temporary files are left behind.
     assert_eq!(std::fs::read_dir(&bin).unwrap().count(), 1);
@@ -123,7 +145,9 @@ async fn installs_latest_release_from_github() {
     let rel = latest().await.unwrap().expect("a published release");
     let dir = tempfile::tempdir().unwrap();
     let exe = dir.path().join("bin/hullr");
-    let v = install_to(&rel, exe.clone(), &|m| eprintln!("{m}")).await.unwrap();
+    let v = install_to(&rel, exe.clone(), &|m| eprintln!("{m}"))
+        .await
+        .unwrap();
     assert_eq!(v, rel.version);
     assert!(std::fs::metadata(&exe).unwrap().len() > 1_000_000);
     if cfg!(target_os = "macos") {
@@ -142,22 +166,52 @@ fn fake_hullr(dir: &Path, body: &str) -> PathBuf {
 #[tokio::test]
 async fn run_cli_streams_lines_and_passes_flags() {
     let dir = tempfile::tempdir().unwrap();
-    let exe = fake_hullr(dir.path(), "echo \"args: $*\"\necho stopping >&2\necho done");
+    let exe = fake_hullr(
+        dir.path(),
+        "echo \"args: $*\"\necho stopping >&2\necho done",
+    );
     let lines = std::sync::Mutex::new(Vec::new());
-    run_cli(&exe, &|l| lines.lock().unwrap().push(l)).await.unwrap();
+    run_cli(&exe, &|l| lines.lock().unwrap().push(l))
+        .await
+        .unwrap();
     let lines = lines.into_inner().unwrap();
-    assert!(lines.contains(&"args: update --yes --no-color".to_string()), "{lines:?}");
+    assert!(
+        lines.contains(&"args: update --yes --no-color".to_string()),
+        "{lines:?}"
+    );
     assert!(lines.contains(&"stopping".to_string()) && lines.contains(&"done".to_string()));
 }
 
 #[tokio::test]
 async fn run_cli_failure_reports_last_line() {
     let dir = tempfile::tempdir().unwrap();
-    let exe = fake_hullr(dir.path(), "echo working\necho 'Error: permission denied' >&2\nexit 1");
+    let exe = fake_hullr(
+        dir.path(),
+        "echo working\necho 'Error: permission denied' >&2\nexit 1",
+    );
     let err = run_cli(&exe, &|_| {}).await.unwrap_err().to_string();
     assert_eq!(err, "permission denied");
+    // stdout written after stderr must not mask the error.
+    let exe = fake_hullr(
+        dir.path(),
+        "echo 'Error: disk full' >&2\nsleep 0.1\necho trailing\nexit 1",
+    );
+    assert_eq!(
+        run_cli(&exe, &|_| {}).await.unwrap_err().to_string(),
+        "disk full"
+    );
+    // With no stderr, the last stdout line is used.
+    let exe = fake_hullr(dir.path(), "echo 'Error: only stdout'\nexit 1");
+    assert_eq!(
+        run_cli(&exe, &|_| {}).await.unwrap_err().to_string(),
+        "only stdout"
+    );
     let exe = fake_hullr(dir.path(), "exit 3");
-    assert!(run_cli(&exe, &|_| {}).await.unwrap_err().to_string().contains("exited"));
+    assert!(run_cli(&exe, &|_| {})
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("exited"));
 }
 
 #[test]
