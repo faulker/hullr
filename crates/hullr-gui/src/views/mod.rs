@@ -88,6 +88,10 @@ mod tests {
     }
 
     fn page(st: &mut AppState, be: &Backend, p: Page) {
+        // An idle update section would ask GitHub; tests stay offline.
+        if st.updates == hullr_update::Status::Idle {
+            st.updates = hullr_update::Status::UpToDate;
+        }
         st.page = p;
         frames(st, be, 3, |ctx, st, be| {
             egui::CentralPanel::default().show(ctx, |ui| match st.page {
@@ -129,6 +133,33 @@ mod tests {
         for p in Page::ALL {
             page(&mut st, &be, p);
         }
+    }
+
+    fn release() -> hullr_update::Release {
+        hullr_update::Release { version: hullr_update::Version(9, 0, 0), tag: "v9.0.0".into(), url: "https://example.invalid".into(), assets: vec![] }
+    }
+
+    #[test]
+    fn update_section_draws_every_state() {
+        use hullr_update::{Status, Version};
+        let (be, _rt) = backend();
+        let mut st = populated();
+        for s in [
+            Status::Checking,
+            Status::UpToDate,
+            Status::Available(release()),
+            Status::Installing(release()),
+            Status::Installed(Version(9, 0, 0)),
+            Status::Failed("cannot reach GitHub".into()),
+        ] {
+            st.updates = s.clone();
+            page(&mut st, &be, Page::System);
+            assert_eq!(st.updates, s, "drawing must not start a check");
+        }
+        // Also without an engine.
+        let mut st = AppState::new();
+        st.updates = Status::Available(release());
+        page(&mut st, &be, Page::System);
     }
 
     #[test]
@@ -173,6 +204,8 @@ mod tests {
         page(&mut st, &be, Page::Compose);
         st.compose_path = None;
         st.confirm = Some(Confirm::Prune { deep: true });
+        page(&mut st, &be, Page::System);
+        st.confirm = Some(Confirm::Update(release()));
         page(&mut st, &be, Page::System);
         st.confirm = None;
         let op = st.start_op("Pulling alpine");

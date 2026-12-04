@@ -17,6 +17,7 @@ hullr-compose.workspace = true
 hullr-tui.workspace = true
 hullr-gui.workspace = true
 hullr-vm.workspace = true
+hullr-update.workspace = true
 tokio.workspace = true
 futures.workspace = true
 serde_json.workspace = true

@@ -73,3 +73,12 @@ fn every_docker_command_is_present_or_explained() {
 fn definition_is_valid() {
     Cli::command().debug_assert();
 }
+
+#[test]
+fn update_flags_parse() {
+    use clap::Parser;
+    let cli = super::Cli::try_parse_from(["hullr", "update", "--check"]).unwrap();
+    assert!(matches!(cli.command, super::Command::Update(super::UpdateArgs { check: true, yes: false })));
+    let cli = super::Cli::try_parse_from(["hullr", "update", "-y"]).unwrap();
+    assert!(matches!(cli.command, super::Command::Update(super::UpdateArgs { check: false, yes: true })));
+}

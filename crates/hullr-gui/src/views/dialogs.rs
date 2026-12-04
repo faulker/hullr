@@ -262,7 +262,8 @@ fn confirm_dialog(ctx: &Context, st: &mut AppState, be: &Backend) {
         ui.label(c.message());
         ui.add_space(10.0);
         footer(ui, |ui| {
-            if widgets::button(ui, Variant::Destructive, c.button()).clicked() {
+            let variant = if c.destructive() { Variant::Destructive } else { Variant::Primary };
+            if widgets::button(ui, variant, c.button()).clicked() {
                 yes = true;
             }
             if widgets::button(ui, Variant::Outline, "Cancel").clicked() {
@@ -287,6 +288,11 @@ fn confirm_dialog(ctx: &Context, st: &mut AppState, be: &Backend) {
                 });
                 let op = st.start_op(format!("Compose down: {project}"));
                 be.compose_down(op, project, opts);
+            }
+            Confirm::Update(rel) => {
+                let op = st.start_op(format!("Update hullr to {}", rel.version));
+                st.updates = hullr_update::Status::Installing(rel.clone());
+                be.install_update(op, rel);
             }
         }
     }

@@ -71,6 +71,10 @@ pub struct MockApi {
     pub images: Vec<ImageInfo>,
     pub volumes: Vec<VolumeInfo>,
     pub calls: Mutex<Vec<String>>,
+    /// Scripted exec results: (joined argv, exit code, output). An exit code
+    /// of -1 never answers (for timeouts); unknown commands exit 127.
+    pub execs: Vec<(String, i32, String)>,
+    pub networks: Vec<NetworkInfo>,
 }
 
 impl MockApi {
@@ -80,7 +84,15 @@ impl MockApi {
             images: vec![image("docker.io/library/nginx:latest")],
             volumes: vec![volume("pgdata")],
             calls: Mutex::new(vec![]),
+            execs: vec![],
+            networks: vec![],
         }
+    }
+
+    /// Script the result of an exec whose argv joins to `cmd`.
+    pub fn with_exec(mut self, cmd: &str, code: i32, out: &str) -> Self {
+        self.execs.push((cmd.into(), code, out.into()));
+        self
     }
 
     fn record(&self, s: impl Into<String>) {
@@ -152,8 +164,36 @@ impl Api for MockApi {
     async fn attach(&self, _id: &str) -> Result<AttachStream> {
         unsupported()
     }
-    async fn exec(&self, _id: &str, _s: ExecSpec) -> Result<AttachStream> {
-        unsupported()
+    async fn exec(&self, id: &str, s: ExecSpec) -> Result<AttachStream> {
+        use hullr_core::stream::{read_frame, write_frame, Frame};
+        let cmd = s.cmd.join(" ");
+        self.record(format!("exec {id} {cmd}"));
+        let (code, out) = self
+            .execs
+            .iter()
+            .find(|(c, _, _)| *c == cmd)
+            .map(|(_, code, out)| (*code, out.clone()))
+            .unwrap_or((127, format!("{cmd}: not found")));
+        let (client, mut server) = tokio::io::duplex(64 * 1024);
+        tokio::spawn(async move {
+            if code == -1 {
+                // Hold the stream open without answering.
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                return;
+            }
+            // Wait for the client to close stdin, then answer.
+            while let Ok(Some(f)) = read_frame(&mut server).await {
+                if f == Frame::CloseStdin {
+                    break;
+                }
+            }
+            let _ = write_frame(&mut server, &Frame::Stdout(out.into_bytes())).await;
+            let _ = write_frame(&mut server, &Frame::Exit(code)).await;
+        });
+        Ok(Box::new(client))
+    }
+    async fn list_networks(&self) -> Result<Vec<NetworkInfo>> {
+        Ok(self.networks.clone())
     }
     async fn list_images(&self) -> Result<Vec<ImageInfo>> {
         Ok(self.images.clone())

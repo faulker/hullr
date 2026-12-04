@@ -4,47 +4,52 @@ use crate::state::{App, Modal, Tab};
 use crate::theme;
 use crate::views::{compose, containers, images, modals, system, volumes};
 use ratatui::{
-    layout::{Constraint, Layout},
+    layout::{Constraint, Layout, Rect},
     text::{Line, Span},
     widgets::{Block, Paragraph},
     Frame,
 };
 
+/// Split the screen into (tab bar, body, status bar).
+fn regions(area: Rect) -> (Rect, Rect, Rect) {
+    // A blank line under the tabs when there is room for it.
+    let gap = u16::from(area.height >= 20);
+    let [tabs, body, status] =
+        Layout::vertical([Constraint::Length(1 + gap), Constraint::Min(3), Constraint::Length(1)]).areas(area);
+    (tabs, body, status)
+}
+
+/// Where the active tab (or a fullscreen view) is drawn. Shared with mouse
+/// hit testing so clicks land on what was drawn.
+pub fn body_area(screen: Rect) -> Rect {
+    regions(screen).1
+}
+
 /// Draw the whole screen.
 pub fn draw(f: &mut Frame, app: &App) {
     let area = f.area();
     f.render_widget(Block::new().style(theme::base()), area);
-    // A blank line under the tabs when there is room for it.
-    let gap = u16::from(area.height >= 20);
-    let chunks = Layout::vertical([Constraint::Length(1 + gap), Constraint::Min(3), Constraint::Length(1)]).split(area);
+    let (tabs, body, status_area) = regions(area);
 
-    if matches!(app.modal, Modal::Logs) {
-        let id = app.selected_container().map(|c| c.name.clone()).unwrap_or_default();
-        let outer = crate::widgets::panel(&format!("Logs: {id}"));
-        let inner = outer.inner(chunks[1]);
-        f.render_widget(outer, chunks[1]);
-        containers::draw_logs(f, inner, &app.detail, true);
+    let fullscreen = matches!(app.modal, Modal::Detail);
+    if fullscreen {
+        crate::views::detail::draw(f, body, app);
     } else {
-        draw_tabs(f, chunks[0], app);
+        draw_tabs(f, tabs, app);
         match app.tab {
-            Tab::Containers => containers::draw(f, chunks[1], app),
-            Tab::Images => images::draw(f, chunks[1], app),
-            Tab::Volumes => volumes::draw(f, chunks[1], app),
-            Tab::Compose => compose::draw(f, chunks[1], app),
-            Tab::System => system::draw(f, chunks[1], app),
+            Tab::Containers => containers::draw(f, body, app),
+            Tab::Images => images::draw(f, body, app),
+            Tab::Volumes => volumes::draw(f, body, app),
+            Tab::Compose => compose::draw(f, body, app),
+            Tab::System => system::draw(f, body, app),
         }
     }
-    let status = if matches!(app.modal, Modal::Logs) {
-        crate::widgets::hints(&[("j/k", "scroll"), ("g", "oldest"), ("G", "follow"), ("Esc", "back")])
-    } else {
-        modals::status_line(app)
-    };
-    f.render_widget(Paragraph::new(status), chunks[2]);
+    f.render_widget(Paragraph::new(modals::status_line(app)), status_area);
     modals::draw(f, area, app);
 }
 
 /// Tab pills on the left, brand on the right.
-fn draw_tabs(f: &mut Frame, area: ratatui::layout::Rect, app: &App) {
+fn draw_tabs(f: &mut Frame, area: Rect, app: &App) {
     let mut spans = vec![Span::raw(" ")];
     for t in Tab::ALL {
         let count = match t {
@@ -89,6 +94,23 @@ mod tests {
     }
 
     #[test]
+    fn system_tab_shows_update_panel() {
+        let mut app = populated();
+        app.update(Msg::Key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('5'))));
+        let s = render(&app, 130, 30);
+        assert!(s.contains("Update") && s.contains("checking GitHub"), "{s}");
+        app.update(Msg::UpdateChecked(Ok(Some(hullr_update::Release {
+            version: hullr_update::Version(9, 1, 0),
+            tag: "v9.1.0".into(),
+            url: String::new(),
+            assets: vec![],
+        }))));
+        let s = render(&app, 130, 30);
+        assert!(s.contains("9.1.0 is available") && s.contains("update now"), "{s}");
+        assert!(s.contains(hullr_update::CURRENT));
+    }
+
+    #[test]
     fn containers_table_renders_columns_and_status() {
         let app = populated();
         let s = render(&app, 130, 30);
@@ -107,11 +129,87 @@ mod tests {
             id: id.clone(),
             stats: hullr_core::Stats { cpu_percent: 12.5, memory_bytes: 20_000_000, memory_limit: Some(512_000_000), pids: 4, ..Default::default() },
         });
-        app.update(Msg::Log { id, stderr: false, line: "hello from web".into() });
+        app.update(Msg::Log { id, ts: 0, stderr: false, line: "hello from web".into() });
         let s = render(&app, 130, 34);
-        for want in ["Live stats", "CPU", "12.5%", "20.0MB / 512.0MB", "PIDS 4", "hello from web", "Platform"] {
+        for want in ["Logs", "Stats", "Config", "Network", "Top", "hello from web", "Up ", "following"] {
             assert!(s.contains(want), "missing {want:?} in:\n{s}");
         }
+        app.update(key(']'));
+        let s = render(&app, 130, 34);
+        for want in ["CPU", "12.5%", "20.0MB / 512.0MB", "PIDS 4"] {
+            assert!(s.contains(want), "missing {want:?} in:\n{s}");
+        }
+    }
+
+    #[test]
+    fn config_env_network_tabs_render() {
+        let mut app = populated();
+        app.update(key('G')); // web
+        app.update(key(']'));
+        app.update(key(']'));
+        let s = render(&app, 130, 50);
+        for want in ["Container", "Image ID", "sha256:abc", "Platform", "Restart", "Mounts", "Labels"] {
+            assert!(s.contains(want), "config missing {want:?} in:\n{s}");
+        }
+        app.update(key(']'));
+        assert!(render(&app, 130, 34).contains("A=1"));
+        app.update(key(']'));
+        let s = render(&app, 130, 40);
+        for want in ["private", "0.0.0.0:8080 -> 80/tcp", "http://localhost:8080", "Aliases"] {
+            assert!(s.contains(want), "network missing {want:?} in:\n{s}");
+        }
+    }
+
+    #[test]
+    fn network_tab_shows_sandbox_subnet() {
+        let mut app = populated();
+        let mut c = container("api", ContainerState::Running);
+        c.spec.network = hullr_core::NetworkMode::Sandbox("shop".into());
+        c.spec.ip = Some("10.89.0.7".into());
+        app.update(Msg::Containers(Ok(vec![c])));
+        app.update(Msg::Networks(Ok(vec![hullr_core::NetworkInfo {
+            name: "shop".into(),
+            subnet: "10.89.0.0/16".into(),
+            running: true,
+            containers: vec![],
+        }])));
+        app.detail_tab = crate::detail::DetailTab::Network;
+        let s = render(&app, 130, 40);
+        assert!(s.contains("ip 10.89.0.7") && s.contains("subnet 10.89.0.0/16"), "{s}");
+    }
+
+    #[test]
+    fn top_tab_renders_processes_and_errors() {
+        let mut app = populated();
+        app.update(key('G')); // web, running
+        let id = app.selected_container().unwrap().id.clone();
+        app.detail_tab = crate::detail::DetailTab::Top;
+        assert!(render(&app, 130, 34).contains("Loading processes"));
+        app.update(Msg::Top { id: id.clone(), result: Ok(vec!["PID   USER  COMMAND".into(), "1     root  nginx".into()]) });
+        let s = render(&app, 130, 34);
+        assert!(s.contains("PID   USER  COMMAND") && s.contains("1     root  nginx"), "{s}");
+        app.update(Msg::Top { id, result: Err("ps: not found".into()) });
+        assert!(render(&app, 130, 34).contains("Could not list processes"));
+    }
+
+    #[test]
+    fn search_highlights_matches_in_fullscreen() {
+        let mut app = populated();
+        let id = app.selected_container().unwrap().id.clone();
+        for l in ["boot ok", "disk Error here", "fine"] {
+            app.update(Msg::Log { id: id.clone(), ts: 0, stderr: false, line: l.into() });
+        }
+        app.update(key('l'));
+        app.update(key('/'));
+        for c in "error".chars() {
+            app.update(key(c));
+        }
+        assert!(render(&app, 100, 20).contains("/error_"));
+        app.update(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE).into_msg());
+        assert_eq!(app.detail.log_scroll, 1);
+        let b = buffer(&app, 100, 20);
+        let hit = b.content.iter().any(|c| c.symbol() == "E" && c.bg == theme::WARNING);
+        assert!(hit, "match is not highlighted");
     }
 
     #[test]
@@ -216,10 +314,12 @@ mod tests {
     fn fullscreen_logs_and_status_bar() {
         let mut app = populated();
         let id = app.selected_container().unwrap().id.clone();
-        app.update(Msg::Log { id, stderr: true, line: "kaboom".into() });
+        app.update(Msg::Log { id, ts: 0, stderr: true, line: "kaboom".into() });
         app.update(key('l'));
         let s = render(&app, 100, 20);
-        assert!(s.contains("kaboom") && s.contains("Esc back"), "{s}");
+        assert!(s.contains("kaboom") && s.contains("Esc back") && s.contains("search"), "{s}");
+        // The main tab bar is hidden in fullscreen.
+        assert!(!s.contains("2 Images"), "{s}");
         app.update(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE).into_msg());
         app.set_status(crate::state::Level::Error, "boom happened");
         assert!(render(&app, 100, 20).contains("boom happened"));
@@ -228,10 +328,23 @@ mod tests {
     #[test]
     fn tiny_terminals_do_not_panic() {
         let mut app = populated();
+        let id = app.selected_container().unwrap().id.clone();
+        app.update(Msg::Log { id, ts: 0, stderr: false, line: "x".repeat(300) });
+        app.log_prefs.wrap = true;
+        app.log_prefs.timestamps = true;
+        app.log_prefs.search = "xx".into();
         for (w, h) in [(1, 1), (10, 3), (30, 8), (60, 12), (200, 60)] {
             for t in ['1', '2', '3', '4', '5'] {
                 app.update(key(t));
                 render(&app, w, h);
+            }
+            app.update(key('1'));
+            for _ in crate::detail::DetailTab::ALL {
+                app.update(key(']'));
+                render(&app, w, h);
+                app.update(key('l'));
+                render(&app, w, h);
+                app.update(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE).into_msg());
             }
             app.update(key('?'));
             render(&app, w, h);

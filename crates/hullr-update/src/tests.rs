@@ -1,0 +1,132 @@
+use super::*;
+use std::os::unix::fs::PermissionsExt;
+
+/// Build a release-shaped `.tar.gz` holding `files` under one top folder.
+fn archive(files: &[(&str, &[u8], u32)]) -> Vec<u8> {
+    let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    let mut b = tar::Builder::new(gz);
+    for (path, data, mode) in files {
+        let mut h = tar::Header::new_gnu();
+        h.set_size(data.len() as u64);
+        h.set_mode(*mode);
+        h.set_cksum();
+        b.append_data(&mut h, format!("hullr-v9.9.9-test/{path}"), *data).unwrap();
+    }
+    b.into_inner().unwrap().finish().unwrap()
+}
+
+#[test]
+fn versions_parse_and_compare() {
+    assert_eq!(Version::parse("v1.2.3"), Some(Version(1, 2, 3)));
+    assert_eq!(Version::parse("0.10.0-rc.1+abc"), Some(Version(0, 10, 0)));
+    assert_eq!(Version::parse("2"), Some(Version(2, 0, 0)));
+    assert_eq!(Version::parse("latest"), None);
+    assert_eq!(Version::parse(""), None);
+    assert!(Version(0, 10, 0) > Version(0, 9, 9));
+    assert!(Version(1, 0, 0) > Version(0, 99, 99));
+    assert_eq!(Version(1, 2, 3).to_string(), "1.2.3");
+    assert_eq!(Version::current().to_string(), CURRENT);
+}
+
+#[test]
+fn parses_github_release() {
+    let json = r#"{"tag_name":"v0.3.1","html_url":"https://github.com/faulker/hullr/releases/tag/v0.3.1",
+        "assets":[{"name":"checksums-sha256.txt","browser_download_url":"https://x/c","size":1}]}"#;
+    let r = parse_release(json).unwrap();
+    assert_eq!(r.version, Version(0, 3, 1));
+    assert_eq!(r.tag, "v0.3.1");
+    assert_eq!(r.assets[0].name, "checksums-sha256.txt");
+    assert!(parse_release(r#"{"tag_name":"nightly","html_url":""}"#).is_err());
+    assert!(parse_release("not json").is_err());
+}
+
+#[test]
+fn finds_checksums() {
+    let sums = "AABB  hullr-v1.0.0-x86_64-unknown-linux-gnu.tar.gz\nccdd *hullr-v1.0.0-aarch64-apple-darwin.tar.gz\n";
+    assert_eq!(find_checksum(sums, "hullr-v1.0.0-x86_64-unknown-linux-gnu.tar.gz").as_deref(), Some("aabb"));
+    assert_eq!(find_checksum(sums, "hullr-v1.0.0-aarch64-apple-darwin.tar.gz").as_deref(), Some("ccdd"));
+    assert_eq!(find_checksum(sums, "other.tar.gz"), None);
+}
+
+#[test]
+fn asset_names_match_the_release_workflow() {
+    assert_eq!(asset_name("v1.2.3", "aarch64-apple-darwin"), "hullr-v1.2.3-aarch64-apple-darwin.tar.gz");
+    assert!(target().is_some(), "every CI target has a published archive");
+}
+
+#[test]
+fn destinations_stay_inside_the_install() {
+    let exe = Path::new("/opt/hullr/bin/hullr");
+    assert_eq!(destination(Path::new("bin/hullr"), exe), Some(exe.to_path_buf()));
+    assert_eq!(
+        destination(Path::new("share/hullr/vm/kernel"), exe),
+        Some(PathBuf::from("/opt/hullr/share/hullr/vm/kernel"))
+    );
+    assert_eq!(destination(Path::new("README.md"), exe), None);
+    assert_eq!(destination(Path::new("share/../../etc/passwd"), exe), None);
+    assert_eq!(destination(Path::new("bin/other"), exe), None);
+}
+
+#[test]
+fn installs_binary_and_vm_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let exe = bin.join("hullr");
+    std::fs::write(&exe, b"old").unwrap();
+    let bytes = archive(&[
+        ("README.md", b"readme", 0o644),
+        ("bin/hullr", b"new binary", 0o700),
+        ("share/hullr/vm/kernel", b"kernel", 0o644),
+    ]);
+    install_archive(&bytes, &exe).unwrap();
+    assert_eq!(std::fs::read(&exe).unwrap(), b"new binary");
+    assert_eq!(std::fs::metadata(&exe).unwrap().permissions().mode() & 0o777, 0o755);
+    assert_eq!(std::fs::read(dir.path().join("share/hullr/vm/kernel")).unwrap(), b"kernel");
+    assert!(!dir.path().join("README.md").exists());
+    // No temporary files are left behind.
+    assert_eq!(std::fs::read_dir(&bin).unwrap().count(), 1);
+}
+
+#[test]
+fn archive_without_binary_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("bin/hullr");
+    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    std::fs::write(&exe, b"old").unwrap();
+    let bytes = archive(&[("share/hullr/vm/kernel", b"kernel", 0o644)]);
+    let err = install_archive(&bytes, &exe).unwrap_err().to_string();
+    assert!(err.contains("no bin/hullr"), "{err}");
+    assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+    assert!(!dir.path().join("share/hullr/vm/kernel").exists());
+    assert!(!dir.path().join("share/hullr/vm/.kernel.update").exists());
+}
+
+#[test]
+fn garbage_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("hullr");
+    assert!(install_archive(b"not an archive", &exe).is_err());
+}
+
+#[test]
+fn status_busy() {
+    assert!(Status::Checking.busy());
+    assert!(!Status::Idle.busy());
+    assert!(!Status::Failed("x".into()).busy());
+}
+
+/// Downloads the real latest release and installs it into a temp folder.
+#[tokio::test]
+#[ignore = "needs network access to GitHub"]
+async fn installs_latest_release_from_github() {
+    let rel = latest().await.unwrap().expect("a published release");
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("bin/hullr");
+    let v = install_to(&rel, exe.clone(), &|m| eprintln!("{m}")).await.unwrap();
+    assert_eq!(v, rel.version);
+    assert!(std::fs::metadata(&exe).unwrap().len() > 1_000_000);
+    if cfg!(target_os = "macos") {
+        assert!(dir.path().join("share/hullr/vm/kernel").is_file());
+    }
+}

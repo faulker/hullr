@@ -72,6 +72,11 @@ pub fn info() -> Style {
     Style::default().fg(INFO)
 }
 
+/// Search matches in logs.
+pub fn highlight() -> Style {
+    Style::default().fg(BACKGROUND).bg(WARNING).add_modifier(Modifier::BOLD)
+}
+
 /// Dot color for a container: green running, amber transitional, red failed,
 /// gray stopped.
 pub fn state_color(c: &ContainerInfo) -> Color {

@@ -19,6 +19,21 @@ hullr tui
 
 Commands and flags mirror Docker's (`run -d -it --rm -p -v -e --name --platform --restart`, `ps -a`, `logs -f`, `exec -it`, `build -t -f --build-arg --target`, `compose up/down/ps/logs/build/pull/run`, `compose up -d --build --force-recreate --no-deps`, `compose pull --ignore-buildable`, `compose run --rm -T -e --no-deps --service-ports`), so existing habits carry over. Listings take `--filter` and `--format` (Go templates), `inspect` prints Docker-shaped JSON, and the `container`, `image`, `volume`, `builder` and `system` groups work too. What is still missing compared to Docker, and why, is listed in `crates/hullr-cli/tests/docker-cli-missing.txt`; a test keeps that list accurate.
 
+### The TUI
+
+`hullr tui` is a lazydocker-style dashboard. On the Containers tab the right pane has its own tabs: **Logs**, **Stats**, **Config** (full container config, limits, security, mounts, labels), **Env**, **Network** (mode, networks with IP and subnet, published ports with their URLs) and **Top** (`ps` inside the container, refreshed every 2s).
+
+| Key | Does |
+| --- | --- |
+| `[` / `]` | previous / next detail tab |
+| `PgUp` / `PgDn`, `ctrl-u` / `ctrl-d`, mouse wheel | scroll the detail pane (the last 1000 log lines are loaded) |
+| `l`, `Enter` | fullscreen detail; there `j`/`k` scroll, `g`/`G` jump, `/` searches logs, `n`/`N` step through matches |
+| `w` / `t` | wrap long log lines / show timestamps |
+| `e` | shell into the container (bash if the image has it, else `/bin/sh`) |
+| `o` | open the first published port at `http://localhost:<port>` |
+| `m` | mouse capture on/off (turn it off to select text with the mouse) |
+| `?` | every key binding |
+
 ## How it works
 
 ```
@@ -48,6 +63,18 @@ On Linux, `sudo hullr daemon install --system` runs it as root (data in `/var/li
 
 The socket also speaks the Docker Engine API, so Docker tools work with `DOCKER_HOST=unix://$HOME/.hullr/hullr.sock`. See [docs/docker-compat.md](docs/docker-compat.md) for what is supported.
 
+## Updating
+
+```sh
+hullr update            # check GitHub, ask, then install
+hullr update --check    # only say whether a newer release is out
+hullr update --yes      # install without asking (scripts)
+```
+
+Releases come from [github.com/faulker/hullr](https://github.com/faulker/hullr/releases). The archive for your platform is checked against the release's `checksums-sha256.txt`, then the `hullr` binary (and on macOS the VM kernel and initrd in `../share/hullr/vm`) is replaced in place. If hullr lives somewhere you can't write, run it with `sudo`. A running daemon or VM keeps the old version until you restart it (`hullr daemon stop && hullr daemon start`, or `hullr vm stop && hullr vm start`).
+
+The TUI and GUI check once when you open the System tab. In the TUI press `u` there to install (or check again); the GUI has an **Update** button in the Updates card.
+
 ## Workspace layout
 
 | Crate | What it does |
@@ -62,6 +89,7 @@ The socket also speaks the Docker Engine API, so Docker tools work with `DOCKER_
 | `hullr-vm` | macOS VM host and the in-VM guest agent |
 | `hullr-tui` | ratatui dashboard (dark shadcn/ui palette, needs a 256-color terminal) |
 | `hullr-gui` | egui desktop app (shadcn/ui-styled theme, bundled Geist font under the OFL) |
+| `hullr-update` | Self-update from GitHub releases (used by the CLI, TUI and GUI) |
 | `hullr-cli` | The `hullr` binary |
 
 `vm/` holds the scripts that build the macOS guest kernel and initramfs.

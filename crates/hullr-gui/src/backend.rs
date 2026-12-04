@@ -233,6 +233,28 @@ impl Backend {
         });
     }
 
+    /// Ask GitHub whether a newer hullr is out.
+    pub fn check_update(&self) {
+        let out = self.out.clone();
+        self.rt.spawn(async move {
+            let r = hullr_update::check().await.map_err(|e| format!("{e:#}"));
+            out.send(Event::UpdateChecked(r));
+        });
+    }
+
+    /// Download and install `rel` over this hullr, reporting on activity row `op`.
+    pub fn install_update(&self, op: u64, rel: hullr_update::Release) {
+        let out = self.out.clone();
+        let p = self.progress(op);
+        self.rt.spawn(async move {
+            let note = move |message: String| p(Progress::Status { message });
+            let r = hullr_update::install(&rel, &note).await.map_err(|e| format!("{e:#}"));
+            let result = r.as_ref().map(|v| format!("Updated to {v}. {}", hullr_update::restart_hint())).map_err(Clone::clone);
+            out.send(Event::UpdateInstalled(r));
+            out.send(Event::Done { op: Some(op), result, then: Then::Nothing });
+        });
+    }
+
     pub fn prune(&self, deep: bool) {
         let api = self.api.clone();
         self.action(None, Then::Nothing, async move {

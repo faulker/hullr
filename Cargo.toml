@@ -18,6 +18,7 @@ hullr-engine = { path = "crates/hullr-engine" }
 hullr-api = { path = "crates/hullr-api" }
 hullr-tui = { path = "crates/hullr-tui" }
 hullr-gui = { path = "crates/hullr-gui" }
+hullr-update = { path = "crates/hullr-update" }
 
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "net", "fs", "process", "signal"] }
 async-trait = "0.1"

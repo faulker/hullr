@@ -229,6 +229,58 @@ pub async fn pump_io(stream: AttachStream, mut io: PumpIo) -> Result<i32> {
     result
 }
 
+/// An in-memory `Write` target shared with the caller.
+#[derive(Clone, Default)]
+struct MemSink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl Write for MemSink {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().map_err(|_| std::io::Error::other("poisoned"))?.extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Run `cmd` in a container without a terminal and collect its output.
+/// Returns the exit code and stdout followed by stderr. Fails if the exec
+/// cannot start or does not finish within `timeout`.
+pub async fn capture_exec(
+    api: &dyn hullr_core::Api,
+    id: &str,
+    cmd: &[&str],
+    timeout: std::time::Duration,
+) -> Result<(i32, String)> {
+    let spec = hullr_core::ExecSpec {
+        cmd: cmd.iter().map(|s| s.to_string()).collect(),
+        kill_on_disconnect: true,
+        ..Default::default()
+    };
+    let run = async {
+        let stream = api.exec(id, spec).await?;
+        let (out, err) = (MemSink::default(), MemSink::default());
+        // Closed channels: stdin is closed straight away and no resizes.
+        let (stdin_tx, stdin) = mpsc::unbounded_channel();
+        let (resize_tx, resize) = mpsc::unbounded_channel();
+        drop(stdin_tx);
+        drop(resize_tx);
+        let io = PumpIo {
+            stdin,
+            resize,
+            out: Box::new(out.clone()),
+            err: Box::new(err.clone()),
+            detach_keys: false,
+            crlf_errors: false,
+        };
+        let code = pump_io(stream, io).await?;
+        let mut text = out.0.lock().map(|b| b.clone()).unwrap_or_default();
+        text.extend(err.0.lock().map(|b| b.clone()).unwrap_or_default());
+        Ok::<_, anyhow::Error>((code, String::from_utf8_lossy(&text).into_owned()))
+    };
+    tokio::time::timeout(timeout, run).await.map_err(|_| anyhow!("timed out running {}", cmd.join(" ")))?
+}
+
 /// Start a thread that forwards stdin bytes. It polls with a timeout so it
 /// can be stopped, and never steals input after the pump returns.
 fn spawn_stdin_reader() -> (mpsc::UnboundedReceiver<Vec<u8>>, std::sync::Arc<std::sync::atomic::AtomicBool>) {
@@ -454,5 +506,23 @@ mod tests {
         let (_rtx, rrx) = mpsc::unbounded_channel();
         let r = pump_io(Box::new(client), io(srx, rrx, Sink::default(), Sink::default(), false)).await;
         assert!(r.is_err());
+    }
+
+    #[tokio::test]
+    async fn capture_exec_collects_output_and_code() {
+        let api = crate::testutil::MockApi::sample().with_exec("ps aux", 0, "PID USER\n1 root\n");
+        let (code, out) = capture_exec(&api, "c1", &["ps", "aux"], std::time::Duration::from_secs(2)).await.unwrap();
+        assert_eq!(code, 0);
+        assert!(out.contains("1 root"));
+        // Unknown commands exit 127 like a shell would.
+        let (code, _) = capture_exec(&api, "c1", &["bash", "-c", "exit 0"], std::time::Duration::from_secs(2)).await.unwrap();
+        assert_eq!(code, 127);
+    }
+
+    #[tokio::test]
+    async fn capture_exec_times_out() {
+        let api = crate::testutil::MockApi::sample().with_exec("hang", -1, "");
+        let r = capture_exec(&api, "c1", &["hang"], std::time::Duration::from_millis(100)).await;
+        assert!(r.unwrap_err().to_string().contains("timed out"));
     }
 }

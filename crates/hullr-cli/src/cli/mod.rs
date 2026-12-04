@@ -155,6 +155,18 @@ pub enum Command {
     Tui,
     /// Desktop app
     Gui,
+    /// Check GitHub for a newer hullr and install it
+    Update(UpdateArgs),
+}
+
+#[derive(Args, Debug, Clone, Default)]
+pub struct UpdateArgs {
+    /// Only report whether an update is available
+    #[arg(long)]
+    pub check: bool,
+    /// Install without asking
+    #[arg(short, long)]
+    pub yes: bool,
 }
 
 #[derive(Args, Debug, Clone, Default)]

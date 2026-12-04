@@ -1,0 +1,20 @@
+[package]
+name = "hullr-update"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "hullr self-update from GitHub releases"
+
+[dependencies]
+anyhow.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+tar.workspace = true
+flate2.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

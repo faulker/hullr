@@ -638,6 +638,8 @@ pub enum Confirm {
     RemoveVolume { name: String },
     Prune { deep: bool },
     ComposeDown { project: String },
+    /// Install a newer hullr release.
+    Update(hullr_update::Release),
 }
 
 impl Confirm {
@@ -656,6 +658,11 @@ impl Confirm {
             Confirm::ComposeDown { project } => {
                 format!("Bring down '{project}'? Its containers are stopped and removed.")
             }
+            Confirm::Update(rel) => format!(
+                "Update hullr {} to {}? The new version is used once hullr restarts.",
+                hullr_update::CURRENT,
+                rel.version
+            ),
         }
     }
 
@@ -663,8 +670,14 @@ impl Confirm {
         match self {
             Confirm::Prune { .. } => "Prune",
             Confirm::ComposeDown { .. } => "Bring down",
+            Confirm::Update(_) => "Update",
             _ => "Delete",
         }
+    }
+
+    /// Whether the confirm button is styled as destructive.
+    pub fn destructive(&self) -> bool {
+        !matches!(self, Confirm::Update(_))
     }
 }
 
@@ -693,6 +706,10 @@ pub enum Event {
     Done { op: Option<u64>, result: Result<String, String>, then: Then },
     /// The engine reported a change; refresh soon.
     Engine,
+    /// An update check finished: the newer release, if any.
+    UpdateChecked(Result<Option<hullr_update::Release>, String>),
+    /// An update install finished (its toast comes from the `Done` event).
+    UpdateInstalled(Result<hullr_update::Version, String>),
 }
 
 #[derive(Debug, Default)]
@@ -727,6 +744,8 @@ pub struct AppState {
     pub new_volume: Option<String>,
     pub compose_path: Option<String>,
     pub confirm: Option<Confirm>,
+    /// The System page's update section.
+    pub updates: hullr_update::Status,
 
     pub known: KnownProjects,
     pub known_path: Option<PathBuf>,
@@ -770,6 +789,7 @@ impl AppState {
             new_volume: None,
             compose_path: None,
             confirm: None,
+            updates: hullr_update::Status::Idle,
             known: KnownProjects::default(),
             known_path: None,
             cwd: std::env::current_dir().unwrap_or_default(),
@@ -923,6 +943,19 @@ impl AppState {
                 self.refresh_now = true;
             }
             Event::Engine => self.refresh_now = true,
+            Event::UpdateChecked(r) => {
+                self.updates = match r {
+                    Ok(Some(rel)) => hullr_update::Status::Available(rel),
+                    Ok(None) => hullr_update::Status::UpToDate,
+                    Err(e) => hullr_update::Status::Failed(e),
+                }
+            }
+            Event::UpdateInstalled(r) => {
+                self.updates = match r {
+                    Ok(v) => hullr_update::Status::Installed(v),
+                    Err(e) => hullr_update::Status::Failed(e),
+                }
+            }
         }
     }
 
@@ -1314,7 +1347,28 @@ mod tests {
         assert!(Confirm::RemoveVolume { name: "d".into() }.message().contains("lost"));
         assert!(Confirm::RemoveContainer { id: "i".into(), name: "web".into(), running: true }.message().contains("Stop and delete"));
         assert_eq!(Confirm::Prune { deep: true }.button(), "Prune");
+        let rel = hullr_update::Release { version: hullr_update::Version(9, 0, 0), tag: "v9.0.0".into(), url: String::new(), assets: vec![] };
+        assert_eq!(Confirm::Update(rel.clone()).button(), "Update");
+        assert!(Confirm::Update(rel.clone()).message().contains("to 9.0.0"));
+        assert!(!Confirm::Update(rel).destructive());
+        assert!(Confirm::Prune { deep: false }.destructive());
         assert!(Confirm::Prune { deep: true }.message().contains("Deep prune"));
+    }
+
+    #[test]
+    fn update_events_set_status() {
+        use hullr_update::{Release, Status, Version};
+        let mut st = AppState::new();
+        assert_eq!(st.updates, Status::Idle);
+        st.apply(Event::UpdateChecked(Ok(None)), 0.0);
+        assert_eq!(st.updates, Status::UpToDate);
+        let rel = Release { version: Version(9, 0, 0), tag: "v9.0.0".into(), url: String::new(), assets: vec![] };
+        st.apply(Event::UpdateChecked(Ok(Some(rel.clone()))), 0.0);
+        assert_eq!(st.updates, Status::Available(rel));
+        st.apply(Event::UpdateChecked(Err("offline".into())), 0.0);
+        assert_eq!(st.updates, Status::Failed("offline".into()));
+        st.apply(Event::UpdateInstalled(Ok(Version(9, 0, 0))), 0.0);
+        assert_eq!(st.updates, Status::Installed(Version(9, 0, 0)));
     }
 
     #[test]

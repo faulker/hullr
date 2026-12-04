@@ -5,6 +5,7 @@
 //! reusable interactive terminal pump.
 
 pub mod app;
+pub mod detail;
 pub mod format;
 pub mod state;
 pub mod term;

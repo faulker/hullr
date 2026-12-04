@@ -9,6 +9,9 @@ use ratatui::{
 };
 
 pub fn draw(f: &mut Frame, area: Rect, app: &App) {
+    // Updates do not need the engine, so their panel is always shown.
+    let [area, upd] = Layout::vertical([Constraint::Min(5), Constraint::Length(4)]).areas(area);
+    draw_update(f, upd, app);
     let Some(i) = &app.info else {
         let block = panel("System");
         let inner = block.inner(area);
@@ -55,4 +58,30 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
         ]),
     ];
     f.render_widget(Paragraph::new(lines), inner);
+}
+
+/// The update panel: installed version, what the last check found, and the key.
+fn draw_update(f: &mut Frame, area: Rect, app: &App) {
+    use hullr_update::Status;
+    let block = panel("Update");
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let (state, style, action) = match &app.updates {
+        Status::Idle | Status::Checking => ("checking GitHub...".to_string(), theme::muted(), None),
+        Status::UpToDate => ("up to date".to_string(), theme::ok(), Some(" check again")),
+        Status::Available(r) => (format!("{} is available", r.version), theme::warn(), Some(" update now")),
+        Status::Installing(r) => (format!("installing {}...", r.version), theme::muted(), None),
+        Status::Installed(v) => (format!("{v} installed, restart hullr to use it"), theme::ok(), Some(" check again")),
+        Status::Failed(e) => (format!("check failed: {e}"), theme::err(), Some(" try again")),
+    };
+    let mut line = vec![
+        Span::styled(format!("{:<12}", "Installed"), theme::muted()),
+        Span::raw(hullr_update::CURRENT),
+        Span::styled("   ", theme::muted()),
+        Span::styled(state, style),
+    ];
+    if let Some(a) = action {
+        line.extend([Span::styled("   u", theme::key()), Span::styled(a, theme::muted())]);
+    }
+    f.render_widget(Paragraph::new(Line::from(line)).wrap(Wrap { trim: true }), inner);
 }

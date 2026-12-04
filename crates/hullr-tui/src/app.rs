@@ -7,7 +7,7 @@ use crate::term;
 use crate::ui;
 use anyhow::Result;
 use crossterm::{
-    event::{self, Event, KeyEventKind},
+    event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind},
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen},
 };
@@ -64,8 +64,9 @@ pub async fn run(api: Arc<dyn Api>) -> Result<()> {
                 for cmd in app.update(msg) {
                     match cmd {
                         Cmd::Quit => {}
+                        Cmd::SetMouse(on) => TermGuard::set_mouse(on),
                         Cmd::Shell(id) => {
-                            if let Some(note) = run_shell(&api, &gate, &mut terminal, &id).await {
+                            if let Some(note) = run_shell(&api, &gate, &mut terminal, &id, app.mouse).await {
                                 app.set_status(note.0, note.1);
                             }
                         }
@@ -89,24 +90,37 @@ pub async fn run(api: Arc<dyn Api>) -> Result<()> {
     result
 }
 
+/// The shell to open given the result of probing for bash: bash when
+/// `bash -c 'exit 0'` succeeded, otherwise the POSIX `/bin/sh`.
+fn pick_shell(probe: &Result<(i32, String)>) -> &'static str {
+    match probe {
+        Ok((0, _)) => "bash",
+        _ => "/bin/sh",
+    }
+}
+
 /// Suspend the TUI, run an interactive shell in the container, then restore.
 async fn run_shell(
     api: &Arc<dyn Api>,
     gate: &InputGate,
     terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
     id: &str,
+    mouse: bool,
 ) -> Option<(crate::state::Level, String)> {
     use crate::state::Level;
+    // Probe while the TUI is still up, so a slow engine does not leave a blank screen.
+    let probe = term::capture_exec(api.as_ref(), id, &["bash", "-c", "exit 0"], Duration::from_secs(3)).await;
+    let shell = pick_shell(&probe);
     let paused = gate.pause();
     TermGuard::suspend();
-    let spec = ExecSpec { cmd: vec!["/bin/sh".into()], tty: true, interactive: true, ..Default::default() };
+    let spec = ExecSpec { cmd: vec![shell.into()], tty: true, interactive: true, ..Default::default() };
     let note = match api.exec(id, spec).await {
         Ok(stream) => match term::pump(stream, true).await {
             Ok(0) | Ok(term::DETACHED) => None,
-            Ok(code) => Some((Level::Info, format!("Shell exited with code {code}"))),
-            Err(e) => Some((Level::Error, format!("Shell failed: {e}"))),
+            Ok(code) => Some((Level::Info, format!("{shell} exited with code {code}"))),
+            Err(e) => Some((Level::Error, format!("{shell} failed: {e}"))),
         },
-        Err(e) => Some((Level::Error, format!("Could not open a shell: {e}"))),
+        Err(e) => Some((Level::Error, format!("Could not open {shell}: {e}"))),
     };
     if let Some((_, msg)) = &note {
         // The alternate screen is gone, so this stays visible until we return.
@@ -114,6 +128,7 @@ async fn run_shell(
         tokio::time::sleep(Duration::from_millis(900)).await;
     }
     TermGuard::resume();
+    TermGuard::set_mouse(mouse);
     let _ = terminal.clear();
     drop(paused);
     note
@@ -139,14 +154,25 @@ impl TermGuard {
         Ok(Self { prev_hook: prev })
     }
 
+    /// Raw mode, alternate screen and mouse capture on.
     fn resume() {
         let _ = crossterm::terminal::enable_raw_mode();
-        let _ = execute!(std::io::stdout(), EnterAlternateScreen, crossterm::cursor::Hide);
+        let _ = execute!(std::io::stdout(), EnterAlternateScreen, crossterm::cursor::Hide, EnableMouseCapture);
     }
 
+    /// Back to the normal terminal (also used by the panic hook).
     fn suspend() {
-        let _ = execute!(std::io::stdout(), crossterm::cursor::Show, LeaveAlternateScreen);
+        let _ = execute!(std::io::stdout(), DisableMouseCapture, crossterm::cursor::Show, LeaveAlternateScreen);
         let _ = crossterm::terminal::disable_raw_mode();
+    }
+
+    /// Turn mouse capture on or off while the TUI is up.
+    fn set_mouse(on: bool) {
+        let _ = if on {
+            execute!(std::io::stdout(), EnableMouseCapture)
+        } else {
+            execute!(std::io::stdout(), DisableMouseCapture)
+        };
     }
 }
 
@@ -194,7 +220,8 @@ impl InputGate {
                 if event::poll(Duration::from_millis(50)).unwrap_or(false) {
                     let msg = match event::read() {
                         Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => Msg::Key(k),
-                        Ok(Event::Resize(..)) => Msg::Redraw,
+                        Ok(Event::Mouse(m)) => Msg::Mouse(m),
+                        Ok(Event::Resize(w, h)) => Msg::Resize { w, h },
                         _ => continue,
                     };
                     if tx.send(msg).is_err() {
@@ -250,6 +277,8 @@ pub struct Runtime {
     api: Arc<dyn Api>,
     tx: Tx,
     refreshing: Arc<AtomicBool>,
+    /// A `ps` is in flight; skip new ones until it answers.
+    topping: Arc<AtomicBool>,
     watchers: Vec<JoinHandle<()>>,
 }
 
@@ -269,7 +298,13 @@ fn soft<T: Default>(r: hullr_core::Result<T>) -> Result<T, String> {
 
 impl Runtime {
     pub fn new(api: Arc<dyn Api>, tx: Tx) -> Self {
-        Self { api, tx, refreshing: Arc::new(AtomicBool::new(false)), watchers: Vec::new() }
+        Self {
+            api,
+            tx,
+            refreshing: Arc::new(AtomicBool::new(false)),
+            topping: Arc::new(AtomicBool::new(false)),
+            watchers: Vec::new(),
+        }
     }
 
     pub fn shutdown(&mut self) {
@@ -294,20 +329,51 @@ impl Runtime {
         let api = self.api.clone();
         let tx = self.tx.clone();
         match cmd {
-            Cmd::Quit | Cmd::Shell(_) => {}
+            Cmd::Quit | Cmd::Shell(_) | Cmd::SetMouse(_) => {}
+            Cmd::Top(id) => {
+                if self.topping.swap(true, Ordering::SeqCst) {
+                    return;
+                }
+                let flag = self.topping.clone();
+                tokio::spawn(async move {
+                    let result = list_processes(api.as_ref(), &id).await;
+                    let _ = tx.send(Msg::Top { id, result });
+                    flag.store(false, Ordering::SeqCst);
+                });
+            }
+            Cmd::CheckUpdate => {
+                tokio::spawn(async move {
+                    let r = hullr_update::check().await.map_err(|e| format!("{e:#}"));
+                    let _ = tx.send(Msg::UpdateChecked(r));
+                });
+            }
+            Cmd::InstallUpdate(rel) => {
+                tokio::spawn(async move {
+                    let p = progress_fn(&tx);
+                    let note = move |message: String| p(Progress::Status { message });
+                    let r = hullr_update::install(&rel, &note).await.map_err(|e| format!("{e:#}"));
+                    let _ = tx.send(Msg::UpdateInstalled(r));
+                });
+            }
+            Cmd::OpenUrl(url) => self.action(async move {
+                open_url(&url).map_err(|e| hullr_core::Error::Invalid(format!("could not open {url}: {e}")))?;
+                Ok(format!("Opened {url}"))
+            }),
             Cmd::Refresh { all } => {
                 if self.refreshing.swap(true, Ordering::SeqCst) {
                     return;
                 }
                 let flag = self.refreshing.clone();
                 tokio::spawn(async move {
-                    let (c, i, v, p, s) = tokio::join!(
+                    let (c, i, v, p, s, n) = tokio::join!(
                         api.list_containers(all),
                         api.list_images(),
                         api.list_volumes(),
                         api.compose_list(),
-                        api.info()
+                        api.info(),
+                        api.list_networks()
                     );
+                    let _ = tx.send(Msg::Networks(soft(n)));
                     let _ = tx.send(Msg::Containers(c.map_err(|e| e.to_string())));
                     let _ = tx.send(Msg::Images(i.map_err(|e| e.to_string())));
                     let _ = tx.send(Msg::Volumes(v.map_err(|e| e.to_string())));
@@ -401,12 +467,45 @@ impl Runtime {
     }
 }
 
+/// Log lines fetched when a container is selected, so there is history to
+/// scroll back through.
+const LOG_TAIL: usize = 1000;
+
+/// `ps` output for a container, trying the common flag sets so it also works
+/// with busybox. Each line is one row; the first is the header.
+async fn list_processes(api: &dyn Api, id: &str) -> Result<Vec<String>, String> {
+    let mut last = String::from("no ps in this image");
+    for cmd in [&["ps", "aux"][..], &["ps", "-ef"][..], &["ps"][..]] {
+        match term::capture_exec(api, id, cmd, Duration::from_secs(5)).await {
+            Ok((0, out)) => return Ok(out.lines().map(crate::format::sanitize_line).collect()),
+            Ok((_, out)) => last = out.lines().next().unwrap_or("ps failed").to_string(),
+            Err(e) => last = e.to_string(),
+        }
+    }
+    Err(last)
+}
+
+/// Open `url` with the host's default handler.
+fn open_url(url: &str) -> std::io::Result<()> {
+    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    let status = std::process::Command::new(opener)
+        .arg(url)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!("{opener} exited with {status}")))
+    }
+}
+
 fn spawn_logs(api: Arc<dyn Api>, tx: Tx, id: String) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let opts = LogOptions { follow: true, tail: Some(200), timestamps: false, ..Default::default() };
+        let opts = LogOptions { follow: true, tail: Some(LOG_TAIL), timestamps: false, ..Default::default() };
         let Ok(mut s) = api.logs(&id, opts).await else { return };
         while let Some(Ok(l)) = s.next().await {
-            let msg = Msg::Log { id: id.clone(), stderr: l.stream == LogStream::Stderr, line: l.line };
+            let msg = Msg::Log { id: id.clone(), ts: l.ts, stderr: l.stream == LogStream::Stderr, line: l.line };
             if tx.send(msg).is_err() {
                 break;
             }
@@ -449,14 +548,15 @@ mod tests {
         let (tx, mut rx) = unbounded_channel();
         let mut rt = Runtime::new(Arc::new(MockApi::sample()), tx);
         rt.exec(Cmd::Refresh { all: true });
-        let msgs = collect(&mut rx, 5).await;
-        assert_eq!(msgs.len(), 5);
+        let msgs = collect(&mut rx, 6).await;
+        assert_eq!(msgs.len(), 6);
+        assert!(msgs.iter().any(|m| matches!(m, Msg::Networks(Ok(_)))));
         assert!(msgs.iter().any(|m| matches!(m, Msg::Containers(Ok(v)) if v.len() == 2)));
         assert!(msgs.iter().any(|m| matches!(m, Msg::Images(Ok(v)) if v.len() == 1)));
         assert!(msgs.iter().any(|m| matches!(m, Msg::Info(Ok(_)))));
         // The in-flight guard released: a second refresh works.
         rt.exec(Cmd::Refresh { all: false });
-        let msgs = collect(&mut rx, 5).await;
+        let msgs = collect(&mut rx, 6).await;
         assert!(msgs.iter().any(|m| matches!(m, Msg::Containers(Ok(v)) if v.len() == 1)));
     }
 
@@ -527,7 +627,7 @@ mod tests {
         let mut rt = Runtime::new(Arc::new(MockApi::sample()), tx);
         let mut app = App::new();
         rt.exec(Cmd::Refresh { all: true });
-        for m in collect(&mut rx, 5).await {
+        for m in collect(&mut rx, 6).await {
             for c in app.update(m) {
                 rt.exec(c);
             }
@@ -540,5 +640,49 @@ mod tests {
         }
         assert!(!app.detail.logs.is_empty());
         assert!(crate::testutil::render(&app, 120, 32).contains("listening on :80"));
+    }
+
+    #[test]
+    fn shell_prefers_bash() {
+        assert_eq!(pick_shell(&Ok((0, String::new()))), "bash");
+        assert_eq!(pick_shell(&Ok((127, "bash: not found".into()))), "/bin/sh");
+        assert_eq!(pick_shell(&Err(anyhow::anyhow!("timed out"))), "/bin/sh");
+    }
+
+    #[tokio::test]
+    async fn shell_probe_against_mock() {
+        let with = MockApi::sample().with_exec("bash -c exit 0", 0, "");
+        let probe = term::capture_exec(&with, "c1", &["bash", "-c", "exit 0"], Duration::from_secs(2)).await;
+        assert_eq!(pick_shell(&probe), "bash");
+        let without = MockApi::sample();
+        let probe = term::capture_exec(&without, "c1", &["bash", "-c", "exit 0"], Duration::from_secs(2)).await;
+        assert_eq!(pick_shell(&probe), "/bin/sh");
+    }
+
+    #[tokio::test]
+    async fn top_falls_back_through_ps_variants() {
+        let (tx, mut rx) = unbounded_channel();
+        let api = Arc::new(MockApi::sample().with_exec("ps -ef", 0, "PID USER CMD\n1 root nginx\n"));
+        let mut rt = Runtime::new(api.clone(), tx);
+        rt.exec(Cmd::Top("c1".into()));
+        let msgs = collect(&mut rx, 1).await;
+        match &msgs[0] {
+            Msg::Top { id, result: Ok(rows) } => {
+                assert_eq!(id, "c1");
+                assert_eq!(rows, &vec!["PID USER CMD".to_string(), "1 root nginx".to_string()]);
+            }
+            m => panic!("unexpected {m:?}"),
+        }
+        let calls = api.calls();
+        assert!(calls.contains(&"exec c1 ps aux".to_string()) && calls.contains(&"exec c1 ps -ef".to_string()));
+    }
+
+    #[tokio::test]
+    async fn top_reports_missing_ps() {
+        let (tx, mut rx) = unbounded_channel();
+        let mut rt = Runtime::new(Arc::new(MockApi::sample()), tx);
+        rt.exec(Cmd::Top("c1".into()));
+        let msgs = collect(&mut rx, 1).await;
+        assert!(matches!(&msgs[0], Msg::Top { result: Err(e), .. } if e.contains("not found")));
     }
 }

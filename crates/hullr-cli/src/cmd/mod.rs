@@ -7,6 +7,7 @@ mod daemon;
 mod images;
 mod inspect;
 mod system;
+mod update;
 mod vm;
 
 use crate::cli::{Cli, Command};
@@ -21,6 +22,7 @@ pub async fn run(cli: Cli) -> Result<i32> {
     match cli.command {
         Command::Daemon(c) => return daemon::run(c, &g).await,
         Command::Vm(c) => return vm::run(c).await,
+        Command::Update(a) => return update::run(a).await,
         Command::System(crate::cli::SystemCmd::Emulation(crate::cli::EmulationCmd::Enable)) => {
             return system::emulation_enable(&g).await
         }
@@ -100,7 +102,7 @@ pub async fn run(cli: Cli) -> Result<i32> {
             hullr_tui::run(api).await?;
             Ok(0)
         }
-        Command::Gui | Command::Daemon(_) | Command::Vm(_) | Command::Container(_) | Command::Image(_) => {
+        Command::Gui | Command::Daemon(_) | Command::Vm(_) | Command::Update(_) | Command::Container(_) | Command::Image(_) => {
             unreachable!("handled earlier")
         }
     }

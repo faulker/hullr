@@ -3,6 +3,7 @@
 
 pub mod compose;
 pub mod containers;
+pub mod detail;
 pub mod images;
 pub mod modals;
 pub mod system;

@@ -6,7 +6,7 @@ Lean Docker replacement in Rust for macOS and Linux. Cargo workspace under `crat
 - `./build.sh [debug|release] [osx|linux]` builds everything into `dist/` (test: `tests/build_sh_test.sh`)
 - `cargo test --workspace` (unit tests; no root or network needed)
 - `cargo test -p hullr-cli --test e2e_files -- --ignored` (live engine; set `HULLR_BIN` to a signed build on macOS). Compose/Dockerfile fixtures live in `tests/fixtures`, used by each `load_files` test
-- `cargo test -p hullr-image -- --ignored` (real registry pulls)
+- `cargo test -p hullr-image -- --ignored` (real registry pulls); `cargo test -p hullr-update -- --ignored` installs the latest GitHub release into a temp dir
 - `cargo test -p hullr-runtime -- --ignored --test-threads=1` (needs Linux, namespaces, network)
 - `cargo build --release -p hullr-cli` builds the `hullr` binary
 - `vm/build.sh` builds the macOS guest kernel + initramfs; `vm/sign.sh` adds the virtualization entitlement
@@ -18,5 +18,6 @@ Lean Docker replacement in Rust for macOS and Linux. Cargo workspace under `crat
 - No in-memory state that matters: container records, runtime state (owned by each shim), events and images are all files under the data root, written atomically, so several hullr processes can share it.
 - `hullr_runtime::hidden_entry()` must run first in `main` (re-exec helpers: `__shim`, `__init`, `__exec`, `__sandbox`). The CLI also dispatches `__vm` and `__guest-agent` to `hullr-vm`.
 - macOS never runs the engine locally; it always goes through the VM's socket.
+- Self-update (`hullr-update`) is host-local and the one thing front ends call outside `Api`. Its archive names must match `.github/workflows/release.yml`.
 - Keep it lean: no heavy runtime deps (no youki, no oci-client). Prefer small hand-written modules.
 - UI follows shadcn/ui (neutral). Colors live only in each front end's `theme.rs`; build views from `widgets.rs` (button variants, card, table, dialog) rather than raw styles.

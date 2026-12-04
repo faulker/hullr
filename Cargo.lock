@@ -1820,6 +1820,7 @@ dependencies = [
  "hullr-gui",
  "hullr-runtime",
  "hullr-tui",
+ "hullr-update",
  "hullr-vm",
  "libc",
  "serde_json",
@@ -1881,6 +1882,7 @@ dependencies = [
  "eframe",
  "futures",
  "hullr-core",
+ "hullr-update",
  "serde",
  "serde_json",
  "tokio",
@@ -1929,8 +1931,25 @@ dependencies = [
  "crossterm",
  "futures",
  "hullr-core",
+ "hullr-update",
  "libc",
  "ratatui",
+ "tokio",
+]
+
+[[package]]
+name = "hullr-update"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "flate2",
+ "hex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
  "tokio",
 ]
 

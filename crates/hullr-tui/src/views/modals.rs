@@ -21,6 +21,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("/", "filter the list (Enter keeps it, Esc clears it)"),
             ("F5, ctrl-r", "refresh now (it also refreshes every 2s)"),
             ("P", "prune stopped containers and unused images"),
+            ("m", "mouse on / off (off lets you select text)"),
             ("A", "deep prune: all unused images and volumes"),
             ("?", "this help"),
             ("q, ctrl-c", "quit"),
@@ -32,10 +33,18 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("r", "run a new container"),
             ("s / x / R", "start / stop / restart"),
             ("d, Delete", "remove (asks first)"),
-            ("e", "open a shell inside (back here when you exit)"),
-            ("l, Enter", "fullscreen logs"),
-            ("PgUp / PgDn", "scroll logs (ctrl-u / ctrl-d too)"),
+            ("e", "open a shell inside: bash if it has one, else sh"),
+            ("o", "open the first published port in the browser"),
             ("a", "toggle all / running only"),
+        ],
+    ),
+    (
+        "Detail pane",
+        &[
+            ("[ / ]", "previous / next tab (Logs, Stats, Config, Env, Network, Top)"),
+            ("PgUp / PgDn", "scroll (ctrl-u / ctrl-d and the mouse wheel too)"),
+            ("w / t", "wrap long log lines / show timestamps"),
+            ("l, Enter", "fullscreen"),
         ],
     ),
     (
@@ -44,15 +53,22 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
     ),
     ("Volumes", &[("n", "new volume"), ("d, Delete", "remove (asks first)")]),
     ("Compose", &[("u", "up: bring up a folder with compose.yaml"), ("x, d", "down the selected project (asks first)")]),
+    ("System", &[("u", "update hullr when a newer release is out (asks first), else check again")]),
     (
-        "Fullscreen logs",
-        &[("j / k", "scroll"), ("g / G", "oldest / follow"), ("Esc, q", "back")],
+        "Fullscreen",
+        &[
+            ("j / k", "scroll one line"),
+            ("g / G", "oldest / follow (top / bottom)"),
+            ("/", "search the logs (Enter keeps it, Esc clears it)"),
+            ("n / N", "older / newer match"),
+            ("Esc, q", "back"),
+        ],
     ),
 ];
 
 pub fn draw(f: &mut Frame, area: Rect, app: &App) {
     match &app.modal {
-        Modal::None | Modal::Logs => {}
+        Modal::None | Modal::Detail => {}
         Modal::Help => draw_help(f, area),
         Modal::Confirm { prompt, .. } => draw_confirm(f, area, prompt),
         Modal::Input { title, hint, buf, .. } => draw_input(f, area, title, hint, buf),
@@ -160,6 +176,9 @@ fn draw_progress(f: &mut Frame, area: Rect, v: &ProgressView) {
 
 /// The bottom status bar: a message if there is one, else context hints.
 pub fn status_line(app: &App) -> Line<'static> {
+    if matches!(app.modal, Modal::Detail) && app.log_prefs.search_edit {
+        return hints(&[("Enter", "find"), ("Esc", "clear search")]);
+    }
     if app.filter_edit {
         return hints(&[("Enter", "keep filter"), ("Esc", "clear filter")]);
     }
@@ -171,13 +190,32 @@ pub fn status_line(app: &App) -> Line<'static> {
         };
         return Line::from(Span::styled(format!(" {}", s.text), style));
     }
+    use crate::detail::DetailTab;
     use crate::state::Tab;
+    if matches!(app.modal, Modal::Detail) {
+        let mut pairs = vec![("j/k", "scroll"), ("g/G", "top/bottom"), ("[ ]", "tab")];
+        if app.detail_tab == DetailTab::Logs {
+            pairs.extend([("/", "search"), ("n/N", "next/prev"), ("w", "wrap"), ("t", "time")]);
+        }
+        pairs.push(("Esc", "back"));
+        return hints(&pairs);
+    }
     let mut pairs: Vec<(&str, &str)> = match app.tab {
-        Tab::Containers => vec![("r", "run"), ("s", "start"), ("x", "stop"), ("R", "restart"), ("d", "remove"), ("e", "shell"), ("l", "logs"), ("a", "all/running")],
+        Tab::Containers => vec![
+            ("r", "run"),
+            ("s", "start"),
+            ("x", "stop"),
+            ("R", "restart"),
+            ("d", "remove"),
+            ("e", "shell"),
+            ("o", "open"),
+            ("[ ]", "tabs"),
+            ("l", "fullscreen"),
+        ],
         Tab::Images => vec![("p", "pull"), ("r", "run"), ("d", "remove")],
         Tab::Volumes => vec![("n", "new"), ("d", "remove")],
         Tab::Compose => vec![("u", "up"), ("x", "down")],
-        Tab::System => vec![("P", "prune")],
+        Tab::System => vec![("P", "prune"), ("u", "update")],
     };
     pairs.extend([("/", "filter"), ("?", "help"), ("q", "quit")]);
     hints(&pairs)

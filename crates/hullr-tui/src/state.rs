@@ -2,20 +2,22 @@
 //! to state changes plus a list of [`Cmd`] side effects for the runtime to
 //! execute. Nothing in here touches the terminal or the API.
 
+use crate::detail::{push_capped, Detail, DetailTab, LogEntry, LogPrefs, MAX_HISTORY};
 use crate::format::{parse_run_line, sanitize_line};
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use hullr_core::api::Progress;
 use hullr_core::{
-    ComposeStatus, ContainerInfo, ContainerState, ImageInfo, Stats, SystemInfo, VolumeInfo,
+    ComposeStatus, ContainerInfo, ContainerState, ImageInfo, NetworkInfo, Stats, SystemInfo, VolumeInfo,
 };
+use ratatui::layout::{Position, Rect};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
 /// Ticks arrive every 250 ms; refresh every 8 of them (2 s).
 pub const TICKS_PER_REFRESH: u32 = 8;
-pub const MAX_LOG_LINES: usize = 5000;
-pub const MAX_HISTORY: usize = 120;
 const LOG_PAGE: usize = 10;
+/// Rows moved per mouse wheel notch.
+const WHEEL_ROWS: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -89,6 +91,16 @@ pub enum Cmd {
     Prune { all_images: bool, volumes: bool },
     ComposeUp { dir: PathBuf },
     ComposeDown { project: String, dir: PathBuf },
+    /// List the processes in a running container (`ps`).
+    Top(String),
+    /// Open a URL in the host's browser.
+    OpenUrl(String),
+    /// Turn terminal mouse capture on or off.
+    SetMouse(bool),
+    /// Ask GitHub whether a newer hullr is out.
+    CheckUpdate,
+    /// Download and install a release over this hullr.
+    InstallUpdate(hullr_update::Release),
     Quit,
 }
 
@@ -110,7 +122,13 @@ pub enum Msg {
     Compose(Result<Vec<ComposeStatus>, String>),
     Info(Result<SystemInfo, String>),
     Stats { id: String, stats: Stats },
-    Log { id: String, stderr: bool, line: String },
+    /// `ts` is unix milliseconds.
+    Log { id: String, ts: i64, stderr: bool, line: String },
+    Networks(Result<Vec<NetworkInfo>, String>),
+    Top { id: String, result: Result<Vec<String>, String> },
+    Mouse(MouseEvent),
+    /// The terminal size, columns then rows.
+    Resize { w: u16, h: u16 },
     Progress(Progress),
     /// An action finished. `Ok` carries a success message.
     OpDone(Result<String, String>),
@@ -120,6 +138,10 @@ pub enum Msg {
     Redraw,
     /// The compose project's directory, remembered for `down`.
     ComposeDir { project: String, dir: PathBuf },
+    /// An update check finished: the newer release, if any.
+    UpdateChecked(Result<Option<hullr_update::Release>, String>),
+    /// An update install finished.
+    UpdateInstalled(Result<hullr_update::Version, String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,32 +220,8 @@ pub enum Modal {
     Confirm { prompt: String, yes: Cmd },
     Input { kind: InputKind, title: String, hint: String, buf: String },
     Progress(ProgressView),
-    /// Fullscreen log viewer for the watched container.
-    Logs,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LogEntry {
-    pub stderr: bool,
-    pub text: String,
-}
-
-/// Live data for the selected container.
-#[derive(Debug, Default)]
-pub struct Detail {
-    pub stats: Option<Stats>,
-    pub cpu_hist: VecDeque<u64>,
-    pub mem_hist: VecDeque<u64>,
-    pub logs: VecDeque<LogEntry>,
-    /// Lines scrolled up from the bottom; 0 means following.
-    pub log_scroll: usize,
-}
-
-fn push_capped<T>(q: &mut VecDeque<T>, v: T, cap: usize) {
-    q.push_back(v);
-    while q.len() > cap {
-        q.pop_front();
-    }
+    /// The selected container's detail pane, fullscreen.
+    Detail,
 }
 
 pub struct App {
@@ -237,6 +235,8 @@ pub struct App {
     pub volumes: Vec<VolumeInfo>,
     pub projects: Vec<ComposeStatus>,
     pub info: Option<SystemInfo>,
+    /// The System tab's update section.
+    pub updates: hullr_update::Status,
     /// Which lists have loaded at least once.
     pub loaded: [bool; 4],
     /// Last refresh error, shown in the empty states.
@@ -252,6 +252,13 @@ pub struct App {
     pub status: Option<Status>,
 
     pub detail: Detail,
+    pub detail_tab: DetailTab,
+    pub log_prefs: LogPrefs,
+    pub networks: Vec<NetworkInfo>,
+    /// Mouse capture is on (the runtime enables it at start).
+    pub mouse: bool,
+    /// Terminal size (columns, rows), for mouse hit testing.
+    pub size: (u16, u16),
     watching: Option<String>,
     watch_key: Option<String>,
     compose_dirs: Vec<(String, PathBuf)>,
@@ -276,6 +283,7 @@ impl App {
             volumes: vec![],
             projects: vec![],
             info: None,
+            updates: hullr_update::Status::Idle,
             loaded: [false; 4],
             conn_error: None,
             show_all: true,
@@ -286,6 +294,11 @@ impl App {
             modal: Modal::None,
             status: None,
             detail: Detail::default(),
+            detail_tab: DetailTab::Logs,
+            log_prefs: LogPrefs::default(),
+            networks: vec![],
+            mouse: true,
+            size: crossterm::terminal::size().unwrap_or((80, 24)),
             watching: None,
             watch_key: None,
             compose_dirs: vec![],
@@ -418,6 +431,7 @@ impl App {
                 #[allow(clippy::manual_is_multiple_of)]
                 if self.ticks % TICKS_PER_REFRESH == 0 {
                     cmds.push(Cmd::Refresh { all: self.show_all });
+                    self.want_top(&mut cmds);
                 }
                 if let Some(s) = &mut self.status {
                     s.ticks_left = s.ticks_left.saturating_sub(1);
@@ -474,15 +488,24 @@ impl App {
                     self.detail.stats = Some(stats);
                 }
             }
-            Msg::Log { id, stderr, line } => {
+            Msg::Log { id, ts, stderr, line } => {
                 if self.watching.as_deref() == Some(&id) {
-                    push_capped(&mut self.detail.logs, LogEntry { stderr, text: sanitize_line(&line) }, MAX_LOG_LINES);
-                    if self.detail.log_scroll > 0 {
-                        // Keep the viewport still while new lines arrive.
-                        self.detail.log_scroll = (self.detail.log_scroll + 1).min(self.detail.logs.len().saturating_sub(1));
-                    }
+                    self.detail.push_log(LogEntry { ts, stderr, text: sanitize_line(&line) });
                 }
             }
+            Msg::Networks(r) => {
+                // Older engines have no networks; that is not a connection error.
+                if let Ok(v) = r {
+                    self.networks = v;
+                }
+            }
+            Msg::Top { id, result } => {
+                if self.watching.as_deref() == Some(&id) {
+                    self.detail.top = Some(result);
+                }
+            }
+            Msg::Mouse(m) => self.on_mouse(m, &mut cmds),
+            Msg::Resize { w, h } => self.size = (w, h),
             Msg::Progress(p) => {
                 if let Modal::Progress(v) = &mut self.modal {
                     v.apply(p);
@@ -507,6 +530,34 @@ impl App {
                 self.compose_dirs.retain(|(p, _)| *p != project);
                 self.compose_dirs.push((project, dir));
             }
+            Msg::UpdateChecked(r) => {
+                self.updates = match r {
+                    Ok(Some(rel)) => hullr_update::Status::Available(rel),
+                    Ok(None) => hullr_update::Status::UpToDate,
+                    Err(e) => hullr_update::Status::Failed(e),
+                }
+            }
+            Msg::UpdateInstalled(r) => {
+                let done = r.as_ref().map(|v| format!("Updated to {v}")).map_err(Clone::clone);
+                if let Modal::Progress(v) = &mut self.modal {
+                    v.done = Some(done);
+                }
+                match r {
+                    Ok(v) => {
+                        self.set_status(Level::Success, format!("Updated to {v}. {}", hullr_update::restart_hint()));
+                        self.updates = hullr_update::Status::Installed(v);
+                    }
+                    Err(e) => {
+                        self.set_status(Level::Error, e.clone());
+                        self.updates = hullr_update::Status::Failed(e);
+                    }
+                }
+            }
+        }
+        // The System tab checks for updates the first time it is shown.
+        if self.tab == Tab::System && self.updates == hullr_update::Status::Idle {
+            self.updates = hullr_update::Status::Checking;
+            cmds.push(Cmd::CheckUpdate);
         }
         self.sync_watch(&mut cmds);
         cmds
@@ -529,10 +580,132 @@ impl App {
                 // Same container restarted: logs will be re-fetched.
                 self.detail.logs.clear();
                 self.detail.log_scroll = 0;
+                self.detail.top = None;
             }
             self.watching = want.as_ref().map(|w| w.0.clone());
             self.watch_key = key;
             cmds.push(Cmd::Watch(want.map(|(id, running, _)| WatchTarget { id, running })));
+            self.want_top(cmds);
+        }
+    }
+
+    /// Ask for a fresh process list when the Top tab is showing a running
+    /// container.
+    fn want_top(&self, cmds: &mut Vec<Cmd>) {
+        if self.tab != Tab::Containers || self.detail_tab != DetailTab::Top {
+            return;
+        }
+        if let Some(c) = self.selected_container() {
+            if c.state == ContainerState::Running {
+                cmds.push(Cmd::Top(c.id.clone()));
+            }
+        }
+    }
+
+    /// Switch the detail pane to the tab `delta` steps away.
+    fn step_detail_tab(&mut self, delta: isize, cmds: &mut Vec<Cmd>) {
+        self.set_detail_tab(self.detail_tab.step(delta), cmds);
+    }
+
+    fn set_detail_tab(&mut self, t: DetailTab, cmds: &mut Vec<Cmd>) {
+        if t == self.detail_tab {
+            return;
+        }
+        self.detail_tab = t;
+        self.detail.scroll = 0;
+        self.want_top(cmds);
+    }
+
+    /// Scroll the active detail tab, clamped to its content.
+    fn scroll_detail(&mut self, delta: isize) {
+        self.detail.scroll_by(self.detail_tab, delta);
+        let max = crate::views::detail::max_scroll(self);
+        self.detail.scroll = self.detail.scroll.min(max);
+    }
+
+    /// Keys shared by the detail pane and its fullscreen view. Returns false
+    /// when the key is not one of them.
+    fn detail_key(&mut self, k: KeyEvent, cmds: &mut Vec<Cmd>) -> bool {
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        let page = LOG_PAGE as isize;
+        match k.code {
+            KeyCode::Char(']') => self.step_detail_tab(1, cmds),
+            KeyCode::Char('[') => self.step_detail_tab(-1, cmds),
+            KeyCode::PageUp => self.scroll_detail(page),
+            KeyCode::PageDown => self.scroll_detail(-page),
+            KeyCode::Char('u') if ctrl => self.scroll_detail(page),
+            KeyCode::Char('d') if ctrl => self.scroll_detail(-page),
+            KeyCode::Char('w') => {
+                self.log_prefs.wrap = !self.log_prefs.wrap;
+                let on = if self.log_prefs.wrap { "on" } else { "off" };
+                self.set_status(Level::Info, format!("Log wrapping {on}"));
+            }
+            KeyCode::Char('t') => {
+                self.log_prefs.timestamps = !self.log_prefs.timestamps;
+                let on = if self.log_prefs.timestamps { "shown" } else { "hidden" };
+                self.set_status(Level::Info, format!("Log timestamps {on}"));
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Jump to the next log match: `older` goes up.
+    fn search_step(&mut self, older: bool, inclusive: bool) {
+        let term = self.log_prefs.search.clone();
+        if term.is_empty() {
+            self.set_status(Level::Info, "Press / to search the logs first");
+        } else if !self.detail.find(&term, older, inclusive) {
+            let dir = if older { "older" } else { "newer" };
+            self.set_status(Level::Info, format!("No {dir} match for '{term}'"));
+        }
+    }
+
+    /// Mouse: wheel scrolls what is under the pointer, a left click selects a
+    /// container row or a detail tab.
+    fn on_mouse(&mut self, m: MouseEvent, cmds: &mut Vec<Cmd>) {
+        if !self.mouse || self.filter_edit {
+            return;
+        }
+        let at = Position::new(m.column, m.row);
+        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        let fullscreen = matches!(self.modal, Modal::Detail);
+        if !fullscreen && (self.modal != Modal::None || self.tab != Tab::Containers) {
+            if self.modal == Modal::None {
+                match m.kind {
+                    MouseEventKind::ScrollDown => self.move_sel(1),
+                    MouseEventKind::ScrollUp => self.move_sel(-1),
+                    _ => {}
+                }
+            }
+            return;
+        }
+        let body = crate::ui::body_area(screen);
+        let (list, detail) = if fullscreen { (Rect::default(), body) } else { crate::views::containers::split(body) };
+        let wheel = WHEEL_ROWS as isize;
+        if detail.contains(at) {
+            match m.kind {
+                MouseEventKind::ScrollUp => self.scroll_detail(wheel),
+                MouseEventKind::ScrollDown => self.scroll_detail(-wheel),
+                MouseEventKind::Down(MouseButton::Left) => {
+                    if let Some(t) = crate::views::detail::tab_at(detail, at) {
+                        self.set_detail_tab(t, cmds);
+                    }
+                }
+                _ => {}
+            }
+        } else if list.contains(at) {
+            match m.kind {
+                MouseEventKind::ScrollUp => self.move_sel(-1),
+                MouseEventKind::ScrollDown => self.move_sel(1),
+                MouseEventKind::Down(MouseButton::Left) => {
+                    let len = self.visible_containers().len();
+                    if let Some(i) = crate::views::containers::row_at(list, at, self.sel[0], len) {
+                        self.set_sel(i);
+                    }
+                }
+                _ => {}
+            }
         }
     }
 
@@ -597,31 +770,71 @@ impl App {
                     self.modal = Modal::Progress(v);
                 }
             }
-            Modal::Logs => match k.code {
-                KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('l') => {}
-                _ => {
-                    self.modal = Modal::Logs;
-                    self.log_key(k);
+            Modal::Detail => {
+                self.modal = Modal::Detail;
+                if self.log_prefs.search_edit {
+                    self.on_search_key(k);
+                } else {
+                    self.fullscreen_key(k, cmds);
                 }
-            },
+            }
         }
     }
 
-    fn log_key(&mut self, k: KeyEvent) {
-        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
-        let max = self.detail.logs.len().saturating_sub(1);
-        let d = &mut self.detail;
+    /// Keys in the fullscreen detail view.
+    fn fullscreen_key(&mut self, k: KeyEvent, cmds: &mut Vec<Cmd>) {
+        if self.detail_key(k, cmds) {
+            return;
+        }
+        let logs = self.detail_tab == DetailTab::Logs;
         match k.code {
-            KeyCode::Char('k') | KeyCode::Up => d.log_scroll = (d.log_scroll + 1).min(max),
-            KeyCode::Char('j') | KeyCode::Down => d.log_scroll = d.log_scroll.saturating_sub(1),
-            KeyCode::PageUp => d.log_scroll = (d.log_scroll + LOG_PAGE).min(max),
-            KeyCode::PageDown => d.log_scroll = d.log_scroll.saturating_sub(LOG_PAGE),
-            KeyCode::Char('u') if ctrl => d.log_scroll = (d.log_scroll + LOG_PAGE).min(max),
-            KeyCode::Char('d') if ctrl => d.log_scroll = d.log_scroll.saturating_sub(LOG_PAGE),
-            KeyCode::Char('g') | KeyCode::Home => d.log_scroll = max,
-            KeyCode::Char('G') | KeyCode::End | KeyCode::Char('f') => d.log_scroll = 0,
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('l') => self.modal = Modal::None,
+            KeyCode::Char('k') | KeyCode::Up => self.scroll_detail(1),
+            KeyCode::Char('j') | KeyCode::Down => self.scroll_detail(-1),
+            KeyCode::Char('g') | KeyCode::Home => {
+                self.detail.scroll_to(self.detail_tab, true);
+                self.scroll_detail(0);
+            }
+            KeyCode::Char('G') | KeyCode::End | KeyCode::Char('f') => {
+                self.detail.scroll_to(self.detail_tab, false);
+                self.scroll_detail(0);
+            }
+            KeyCode::Char('m') => self.toggle_mouse(cmds),
+            KeyCode::Char('/') if logs => {
+                self.log_prefs.search.clear();
+                self.log_prefs.search_edit = true;
+            }
+            KeyCode::Char('n') if logs => self.search_step(true, false),
+            KeyCode::Char('N') if logs => self.search_step(false, false),
             _ => {}
         }
+    }
+
+    /// Typing a log search term.
+    fn on_search_key(&mut self, k: KeyEvent) {
+        let p = &mut self.log_prefs;
+        match k.code {
+            KeyCode::Esc => {
+                p.search.clear();
+                p.search_edit = false;
+            }
+            KeyCode::Enter => {
+                p.search_edit = false;
+                self.search_step(true, true);
+            }
+            KeyCode::Backspace => {
+                p.search.pop();
+            }
+            KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => p.search.push(c),
+            _ => {}
+        }
+    }
+
+    fn toggle_mouse(&mut self, cmds: &mut Vec<Cmd>) {
+        self.mouse = !self.mouse;
+        let msg = if self.mouse { "Mouse on" } else { "Mouse off: drag to select text" };
+        self.set_status(Level::Info, msg);
+        cmds.push(Cmd::SetMouse(self.mouse));
     }
 
     fn on_filter_key(&mut self, k: KeyEvent) {
@@ -676,10 +889,7 @@ impl App {
             KeyCode::Char('k') | KeyCode::Up => self.move_sel(-1),
             KeyCode::Char('g') | KeyCode::Home => self.set_sel(0),
             KeyCode::Char('G') | KeyCode::End => self.set_sel(usize::MAX),
-            KeyCode::PageUp => self.scroll_logs(LOG_PAGE as isize),
-            KeyCode::PageDown => self.scroll_logs(-(LOG_PAGE as isize)),
-            KeyCode::Char('u') if ctrl => self.scroll_logs(LOG_PAGE as isize),
-            KeyCode::Char('d') if ctrl => self.scroll_logs(-(LOG_PAGE as isize)),
+            KeyCode::Char('m') => self.toggle_mouse(cmds),
             KeyCode::Char('r') if ctrl => cmds.push(Cmd::Refresh { all: self.show_all }),
             KeyCode::F(5) => cmds.push(Cmd::Refresh { all: self.show_all }),
             KeyCode::Char('P') => {
@@ -699,17 +909,29 @@ impl App {
                 Tab::Images => self.image_key(k),
                 Tab::Volumes => self.volume_key(k),
                 Tab::Compose => self.compose_key(k),
-                Tab::System => {}
+                Tab::System => self.system_key(k, cmds),
             },
         }
     }
 
-    fn scroll_logs(&mut self, delta: isize) {
-        if self.tab != Tab::Containers {
+    /// `u` on the System tab: install an available update (after a
+    /// confirm), otherwise check again.
+    fn system_key(&mut self, k: KeyEvent, cmds: &mut Vec<Cmd>) {
+        if k.code != KeyCode::Char('u') || self.updates.busy() {
             return;
         }
-        let max = self.detail.logs.len().saturating_sub(1) as isize;
-        self.detail.log_scroll = (self.detail.log_scroll as isize + delta).clamp(0, max) as usize;
+        match &self.updates {
+            hullr_update::Status::Available(rel) => {
+                self.modal = Modal::Confirm {
+                    prompt: format!("Update hullr {} to {}?", hullr_update::CURRENT, rel.version),
+                    yes: Cmd::InstallUpdate(rel.clone()),
+                }
+            }
+            _ => {
+                self.updates = hullr_update::Status::Checking;
+                cmds.push(Cmd::CheckUpdate);
+            }
+        }
     }
 
     fn open_input(&mut self, kind: InputKind, title: &str, hint: &str, buf: String) {
@@ -717,6 +939,9 @@ impl App {
     }
 
     fn container_key(&mut self, k: KeyEvent, cmds: &mut Vec<Cmd>) {
+        if self.detail_key(k, cmds) {
+            return;
+        }
         let sel = self.selected_container().map(|c| (c.id.clone(), c.name.clone(), c.state));
         match (k.code, sel) {
             (KeyCode::Char('r'), _) => self.open_input(
@@ -752,7 +977,18 @@ impl App {
                 };
                 self.modal = Modal::Confirm { prompt, yes: Cmd::RemoveContainer { id, force } };
             }
-            (KeyCode::Char('l') | KeyCode::Enter, Some(_)) => self.modal = Modal::Logs,
+            (KeyCode::Char('l') | KeyCode::Enter, Some(_)) => self.modal = Modal::Detail,
+            (KeyCode::Char('o'), Some(_)) => {
+                let port = self.selected_container().and_then(|c| c.spec.ports.first().map(|p| p.host_port));
+                match port {
+                    Some(p) => {
+                        let url = format!("http://localhost:{p}");
+                        self.set_status(Level::Info, format!("Opening {url}"));
+                        cmds.push(Cmd::OpenUrl(url));
+                    }
+                    None => self.set_status(Level::Error, "This container publishes no ports"),
+                }
+            }
             (KeyCode::Char('e'), Some((id, _, state))) => {
                 if state == ContainerState::Running {
                     cmds.push(Cmd::Shell(id));
@@ -760,7 +996,7 @@ impl App {
                     self.set_status(Level::Error, "Start the container first (s), then open a shell");
                 }
             }
-            (KeyCode::Char('s' | 'x' | 'R' | 'd' | 'l' | 'e') | KeyCode::Enter | KeyCode::Delete, None) => {
+            (KeyCode::Char('s' | 'x' | 'R' | 'd' | 'l' | 'e' | 'o') | KeyCode::Enter | KeyCode::Delete, None) => {
                 self.set_status(Level::Info, "No container selected. Press r to run one");
             }
             _ => {}
@@ -879,6 +1115,10 @@ impl App {
                 self.modal = Modal::Progress(ProgressView::new(format!("Compose down {project}"), false))
             }
             Cmd::Prune { .. } => self.set_status(Level::Info, "Pruning..."),
+            Cmd::InstallUpdate(rel) => {
+                self.updates = hullr_update::Status::Installing(rel.clone());
+                self.modal = Modal::Progress(ProgressView::new(format!("Updating hullr to {}", rel.version), false))
+            }
             Cmd::RemoveContainer { .. } => self.set_status(Level::Info, "Removing..."),
             Cmd::RemoveImage(_) => self.set_status(Level::Info, "Removing image..."),
             Cmd::RemoveVolume(_) | Cmd::CreateVolume(_) => self.set_status(Level::Info, "Working..."),
@@ -968,6 +1208,59 @@ mod tests {
         let cmds = app.update(key('1'));
         assert_eq!(app.tab, Tab::Containers);
         assert!(matches!(&cmds[..], [Cmd::Watch(Some(_))]));
+    }
+
+    fn release(v: &str) -> hullr_update::Release {
+        hullr_update::Release {
+            version: hullr_update::Version::parse(v).unwrap(),
+            tag: format!("v{v}"),
+            url: String::new(),
+            assets: vec![],
+        }
+    }
+
+    #[test]
+    fn system_tab_checks_for_updates_once() {
+        let mut app = loaded();
+        let cmds = app.update(key('5'));
+        assert!(cmds.contains(&Cmd::CheckUpdate));
+        assert_eq!(app.updates, hullr_update::Status::Checking);
+        // `u` does nothing while the check runs, and leaving and coming back
+        // does not check again.
+        assert!(!app.update(key('u')).contains(&Cmd::CheckUpdate));
+        app.update(Msg::UpdateChecked(Ok(None)));
+        assert_eq!(app.updates, hullr_update::Status::UpToDate);
+        app.update(key('1'));
+        assert!(!app.update(key('5')).contains(&Cmd::CheckUpdate));
+        // `u` checks again.
+        assert!(app.update(key('u')).contains(&Cmd::CheckUpdate));
+    }
+
+    #[test]
+    fn update_asks_then_installs() {
+        let mut app = loaded();
+        app.update(key('5'));
+        app.update(Msg::UpdateChecked(Ok(Some(release("9.0.0")))));
+        app.update(key('u'));
+        assert!(matches!(&app.modal, Modal::Confirm { prompt, .. } if prompt.contains("to 9.0.0")));
+        let cmds = app.update(key('y'));
+        assert!(cmds.contains(&Cmd::InstallUpdate(release("9.0.0"))));
+        assert!(matches!(&app.updates, hullr_update::Status::Installing(_)));
+        assert!(matches!(&app.modal, Modal::Progress(_)));
+        app.update(Msg::UpdateInstalled(Ok(hullr_update::Version(9, 0, 0))));
+        assert_eq!(app.updates, hullr_update::Status::Installed(hullr_update::Version(9, 0, 0)));
+        assert!(matches!(&app.modal, Modal::Progress(v) if v.done == Some(Ok("Updated to 9.0.0".into()))));
+        assert_eq!(app.status.as_ref().unwrap().level, Level::Success);
+    }
+
+    #[test]
+    fn update_failures_are_shown() {
+        let mut app = loaded();
+        app.update(key('5'));
+        app.update(Msg::UpdateChecked(Err("cannot reach GitHub".into())));
+        assert_eq!(app.updates, hullr_update::Status::Failed("cannot reach GitHub".into()));
+        app.update(Msg::UpdateInstalled(Err("permission denied".into())));
+        assert_eq!(app.status.as_ref().unwrap().level, Level::Error);
     }
 
     #[test]
@@ -1078,10 +1371,10 @@ mod tests {
     fn logs_and_stats_only_for_watched() {
         let mut app = loaded();
         let id = app.selected_container().unwrap().id.clone();
-        app.update(Msg::Log { id: "other".into(), stderr: false, line: "x".into() });
+        app.update(Msg::Log { id: "other".into(), ts: 0, stderr: false, line: "x".into() });
         assert!(app.detail.logs.is_empty());
-        app.update(Msg::Log { id: id.clone(), stderr: true, line: "\u{1b}[31mboom\u{1b}[0m".into() });
-        assert_eq!(app.detail.logs[0], LogEntry { stderr: true, text: "boom".into() });
+        app.update(Msg::Log { id: id.clone(), ts: 0, stderr: true, line: "\u{1b}[31mboom\u{1b}[0m".into() });
+        assert_eq!(app.detail.logs[0], LogEntry { ts: 0, stderr: true, text: "boom".into() });
         app.update(Msg::Stats { id: id.clone(), stats: Stats { cpu_percent: 12.34, memory_bytes: 1000, ..Default::default() } });
         assert_eq!(app.detail.cpu_hist.back(), Some(&123));
         assert_eq!(app.detail.mem_hist.back(), Some(&1000));
@@ -1094,11 +1387,11 @@ mod tests {
         let mut app = loaded();
         let id = app.selected_container().unwrap().id.clone();
         for i in 0..30 {
-            app.update(Msg::Log { id: id.clone(), stderr: false, line: format!("l{i}") });
+            app.update(Msg::Log { id: id.clone(), ts: 0, stderr: false, line: format!("l{i}") });
         }
         app.update(code(KeyCode::PageUp));
         assert_eq!(app.detail.log_scroll, 10);
-        app.update(Msg::Log { id, stderr: false, line: "new".into() });
+        app.update(Msg::Log { id, ts: 0, stderr: false, line: "new".into() });
         assert_eq!(app.detail.log_scroll, 11);
         app.update(Msg::Key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)));
         assert_eq!(app.detail.log_scroll, 1);
@@ -1109,10 +1402,10 @@ mod tests {
         let mut app = loaded();
         let id = app.selected_container().unwrap().id.clone();
         for i in 0..50 {
-            app.update(Msg::Log { id: id.clone(), stderr: false, line: format!("l{i}") });
+            app.update(Msg::Log { id: id.clone(), ts: 0, stderr: false, line: format!("l{i}") });
         }
         app.update(key('l'));
-        assert_eq!(app.modal, Modal::Logs);
+        assert_eq!(app.modal, Modal::Detail);
         app.update(key('g'));
         assert_eq!(app.detail.log_scroll, 49);
         app.update(key('G'));
@@ -1295,5 +1588,156 @@ mod tests {
         assert_eq!(app.conn_error.as_deref(), Some("engine unreachable"));
         app.update(Msg::Containers(Ok(vec![])));
         assert!(app.conn_error.is_none() && app.loaded[0]);
+    }
+
+    fn mouse(kind: MouseEventKind, x: u16, y: u16) -> Msg {
+        Msg::Mouse(MouseEvent { kind, column: x, row: y, modifiers: KeyModifiers::NONE })
+    }
+
+    #[test]
+    fn detail_tabs_cycle_and_reset_scroll() {
+        let mut app = loaded();
+        assert_eq!(app.detail_tab, DetailTab::Logs);
+        app.update(key(']'));
+        assert_eq!(app.detail_tab, DetailTab::Stats);
+        app.update(key('['));
+        app.update(key('['));
+        assert_eq!(app.detail_tab, DetailTab::Top);
+        app.detail.scroll = 4;
+        app.update(key(']'));
+        assert_eq!((app.detail_tab, app.detail.scroll), (DetailTab::Logs, 0));
+    }
+
+    #[test]
+    fn top_requested_only_on_top_tab_for_running() {
+        let mut app = loaded(); // cache, running
+        let id = app.selected_container().unwrap().id.clone();
+        assert!(!app.update(key(']')).iter().any(|c| matches!(c, Cmd::Top(_))));
+        app.update(key('['));
+        let cmds = app.update(key('['));
+        assert_eq!(app.detail_tab, DetailTab::Top);
+        assert!(cmds.contains(&Cmd::Top(id)));
+        // Refreshed every 2s while showing.
+        let mut tops = 0;
+        for i in 0..TICKS_PER_REFRESH {
+            tops += app.update(Msg::Tick { now: i as i64 }).iter().filter(|c| matches!(c, Cmd::Top(_))).count();
+        }
+        assert_eq!(tops, 1);
+        // Moving to the exited "db" re-watches but asks for no processes.
+        let cmds = app.update(key('j'));
+        assert!(!cmds.iter().any(|c| matches!(c, Cmd::Top(_))));
+    }
+
+    #[test]
+    fn top_result_only_for_watched() {
+        let mut app = loaded();
+        let id = app.selected_container().unwrap().id.clone();
+        app.update(Msg::Top { id: "other".into(), result: Ok(vec!["x".into()]) });
+        assert!(app.detail.top.is_none());
+        app.update(Msg::Top { id, result: Ok(vec!["PID".into()]) });
+        assert_eq!(app.detail.top, Some(Ok(vec!["PID".into()])));
+    }
+
+    #[test]
+    fn open_port_needs_a_published_port() {
+        let mut app = loaded();
+        assert!(app.update(key('o')).contains(&Cmd::OpenUrl("http://localhost:8080".into())));
+        let mut c = container("bare", ContainerState::Running);
+        c.spec.ports.clear();
+        app.update(Msg::Containers(Ok(vec![c])));
+        assert!(app.update(key('o')).is_empty());
+        assert_eq!(app.status.as_ref().unwrap().level, Level::Error);
+    }
+
+    #[test]
+    fn wrap_timestamps_and_mouse_toggle() {
+        let mut app = loaded();
+        app.update(key('w'));
+        app.update(key('t'));
+        assert!(app.log_prefs.wrap && app.log_prefs.timestamps);
+        assert_eq!(app.update(key('m')), vec![Cmd::SetMouse(false)]);
+        assert!(!app.mouse);
+        assert_eq!(app.update(key('m')), vec![Cmd::SetMouse(true)]);
+    }
+
+    #[test]
+    fn fullscreen_search_and_scroll_keys() {
+        let mut app = loaded();
+        let id = app.selected_container().unwrap().id.clone();
+        for t in ["warn one", "ok", "WARN two", "ok"] {
+            app.update(Msg::Log { id: id.clone(), ts: 0, stderr: false, line: t.into() });
+        }
+        app.update(key('l'));
+        app.update(key('/'));
+        // While typing, letters go to the search, not to commands.
+        for c in "warn".chars() {
+            app.update(key(c));
+        }
+        assert!(app.log_prefs.search_edit && app.modal == Modal::Detail);
+        app.update(code(KeyCode::Enter));
+        assert_eq!(app.detail.log_scroll, 1);
+        app.update(key('n'));
+        assert_eq!(app.detail.log_scroll, 3);
+        app.update(key('n'));
+        assert_eq!(app.status.as_ref().unwrap().text, "No older match for 'warn'");
+        app.update(key('N'));
+        assert_eq!(app.detail.log_scroll, 1);
+        app.update(key('j'));
+        assert_eq!(app.detail.log_scroll, 0);
+        app.update(key('g'));
+        assert_eq!(app.detail.log_scroll, 3);
+        app.update(key('q'));
+        assert_eq!(app.modal, Modal::None);
+        assert!(!app.quit);
+    }
+
+    #[test]
+    fn text_tab_scroll_is_clamped_to_content() {
+        let mut app = loaded();
+        app.size = (120, 30);
+        app.update(key(']'));
+        app.update(key(']')); // Config: taller than the pane
+        app.update(code(KeyCode::PageDown));
+        assert_eq!(app.detail.scroll, LOG_PAGE);
+        for _ in 0..20 {
+            app.update(code(KeyCode::PageDown));
+        }
+        let max = crate::views::detail::max_scroll(&app);
+        assert!(max > 0 && app.detail.scroll == max, "scroll {} max {max}", app.detail.scroll);
+        app.update(code(KeyCode::PageUp));
+        assert_eq!(app.detail.scroll, max - LOG_PAGE);
+    }
+
+    #[test]
+    fn mouse_wheel_and_clicks() {
+        let mut app = loaded();
+        app.size = (120, 30);
+        let id = app.selected_container().unwrap().id.clone();
+        for i in 0..20 {
+            app.update(Msg::Log { id: id.clone(), ts: 0, stderr: false, line: format!("l{i}") });
+        }
+        // Wide layout: list on the left half, detail on the right. Body starts at y=2.
+        app.update(mouse(MouseEventKind::ScrollUp, 90, 15));
+        assert_eq!(app.detail.log_scroll, WHEEL_ROWS);
+        // Click the third row (y = 2 border + 1 header + 2).
+        app.update(mouse(MouseEventKind::Down(MouseButton::Left), 10, 6));
+        assert_eq!(app.selected_container().unwrap().name, "web");
+        app.update(mouse(MouseEventKind::ScrollUp, 10, 10));
+        assert_eq!(app.selected_container().unwrap().name, "db");
+        // Click the "Stats" label in the detail tab strip (x = 60 + 2 + 6, y = 3).
+        let cmds = app.update(mouse(MouseEventKind::Down(MouseButton::Left), 68, 3));
+        assert_eq!(app.detail_tab, DetailTab::Stats);
+        assert!(cmds.is_empty());
+        // Mouse off: events are ignored.
+        app.update(key('m'));
+        app.update(mouse(MouseEventKind::ScrollDown, 10, 10));
+        assert_eq!(app.selected_container().unwrap().name, "db");
+    }
+
+    #[test]
+    fn resize_updates_size() {
+        let mut app = App::new();
+        app.update(Msg::Resize { w: 200, h: 50 });
+        assert_eq!(app.size, (200, 50));
     }
 }
