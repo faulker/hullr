@@ -1770,7 +1770,7 @@ checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
 name = "hullr-api"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "async-trait",
  "flate2",
@@ -1786,7 +1786,7 @@ dependencies = [
 
 [[package]]
 name = "hullr-build"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "async-trait",
  "bzip2",
@@ -1806,7 +1806,7 @@ dependencies = [
 
 [[package]]
 name = "hullr-cli"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1830,7 +1830,7 @@ dependencies = [
 
 [[package]]
 name = "hullr-compose"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "hex",
  "hullr-core",
@@ -1843,7 +1843,7 @@ dependencies = [
 
 [[package]]
 name = "hullr-core"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "async-trait",
  "dirs",
@@ -1856,7 +1856,7 @@ dependencies = [
 
 [[package]]
 name = "hullr-engine"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "async-trait",
  "futures",
@@ -1874,7 +1874,7 @@ dependencies = [
 
 [[package]]
 name = "hullr-gui"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1890,7 +1890,7 @@ dependencies = [
 
 [[package]]
 name = "hullr-image"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "base64 0.22.1",
  "dirs",
@@ -1911,7 +1911,7 @@ dependencies = [
 
 [[package]]
 name = "hullr-runtime"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "hullr-core",
  "libc",
@@ -1924,7 +1924,7 @@ dependencies = [
 
 [[package]]
 name = "hullr-tui"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1939,7 +1939,7 @@ dependencies = [
 
 [[package]]
 name = "hullr-update"
-version = "0.1.0"
+version = "0.0.2"
 dependencies = [
  "anyhow",
  "flate2",
@@ -1955,7 +1955,7 @@ dependencies = [
 
 [[package]]
 name = "hullr-vm"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "block2 0.6.2",
  "dirs",
