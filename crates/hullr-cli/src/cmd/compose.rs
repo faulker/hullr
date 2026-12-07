@@ -171,6 +171,21 @@ pub async fn run(api: &dyn Api, c: ComposeArgs) -> Result<i32> {
             Ok(code)
         }
         ComposeCmd::Run(r) => run_one_off(api, &c, r).await,
+        ComposeCmd::Config { format, quiet, services, volumes, output: out } => {
+            let (project, model) = hullr_compose::config(&options(&c, vec![])?)?;
+            for w in &project.warnings {
+                output::warn(w);
+            }
+            if *quiet {
+                return Ok(0);
+            }
+            let text = config_text(&project, &model, format, *services, *volumes)?;
+            match out {
+                Some(path) => std::fs::write(path, &text).with_context(|| format!("writing {}", path.display()))?,
+                None => print!("{text}"),
+            }
+            Ok(0)
+        }
         ComposeCmd::Ls => {
             let list = api.compose_list().await?;
             if list.is_empty() {
@@ -192,6 +207,21 @@ pub async fn run(api: &dyn Api, c: ComposeArgs) -> Result<i32> {
             Ok(0)
         }
     }
+}
+
+/// Render `compose config` output: service or volume names one per line,
+/// or the whole model as YAML or JSON.
+fn config_text(project: &hullr_compose::Project, model: &serde_yaml::Value, format: &str, services: bool, volumes: bool) -> Result<String> {
+    let lines = |names: Vec<&String>| names.iter().map(|n| format!("{n}\n")).collect::<String>();
+    Ok(if services {
+        lines(project.services.keys().collect())
+    } else if volumes {
+        lines(project.volumes.keys().collect())
+    } else if format == "json" {
+        serde_json::to_string_pretty(model)? + "\n"
+    } else {
+        serde_yaml::to_string(model)?
+    })
 }
 
 /// `compose run`: start the service's dependencies, then run a one-off
@@ -303,7 +333,7 @@ async fn follow_logs(api: &dyn Api, st: &ComposeStatus, follow: bool, tail: Opti
 
 #[cfg(test)]
 mod tests {
-    use super::{one_off_spec, pulls};
+    use super::{config_text, one_off_spec, pulls};
     use crate::cli::{Cli, Command, ComposeCmd, ComposeRunArgs};
     use clap::Parser;
     use hullr_core::*;
@@ -385,5 +415,29 @@ mod tests {
         let ComposeCmd::Pull { ignore_buildable, services } = c.command else { panic!("not pull") };
         assert!(ignore_buildable);
         assert_eq!(services, ["web"]);
+    }
+
+    #[test]
+    fn config_parses_flags() {
+        let cli = Cli::try_parse_from(["hullr", "compose", "config", "--format", "json", "-q", "--services"]).unwrap();
+        let Command::Compose(c) = cli.command else { panic!("not compose") };
+        let ComposeCmd::Config { format, quiet, services, volumes, output } = c.command else { panic!("not config") };
+        assert_eq!(format, "json");
+        assert!(quiet && services && !volumes && output.is_none());
+        assert!(Cli::try_parse_from(["hullr", "compose", "config", "--format", "toml"]).is_err());
+    }
+
+    #[test]
+    fn config_text_renders_each_mode() {
+        let td = tempfile::tempdir().unwrap();
+        std::fs::write(td.path().join("compose.yaml"), "services: {web: {image: nginx}, db: {image: pg}}\nvolumes: {data: {}}").unwrap();
+        let opts = ComposeOptions { project_dir: td.path().into(), project_name: Some("app".into()), ..Default::default() };
+        let (p, m) = hullr_compose::config(&opts).unwrap();
+        assert_eq!(config_text(&p, &m, "yaml", true, false).unwrap(), "web\ndb\n");
+        assert_eq!(config_text(&p, &m, "yaml", false, true).unwrap(), "data\n");
+        let yaml = config_text(&p, &m, "yaml", false, false).unwrap();
+        assert!(yaml.starts_with("name: app\nservices:"), "{yaml}");
+        let json: serde_json::Value = serde_json::from_str(&config_text(&p, &m, "json", false, false).unwrap()).unwrap();
+        assert_eq!(json["services"]["web"]["image"], "nginx");
     }
 }

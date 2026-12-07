@@ -167,7 +167,21 @@ compose build --sbom	phase 5
 compose build --ssh	phase 5
 compose build --with-dependencies	phase 5
 compose commit	phase 5
-compose config	phase 5
+compose config --dry-run	phase 5
+compose config --environment	phase 5
+compose config --hash	phase 5
+compose config --images	phase 5
+compose config --lock-image-digests	phase 5
+compose config --models	phase 5
+compose config --networks	phase 5
+compose config --no-consistency	phase 5
+compose config --no-env-resolution	phase 5
+compose config --no-interpolate	phase 5
+compose config --no-normalize	phase 5
+compose config --no-path-resolution	phase 5
+compose config --profiles	phase 5
+compose config --resolve-image-digests	phase 5
+compose config --variables	phase 5
 compose cp	phase 5
 compose create	phase 5
 compose down --dry-run	phase 5

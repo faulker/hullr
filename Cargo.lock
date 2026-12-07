@@ -1824,6 +1824,7 @@ dependencies = [
  "hullr-vm",
  "libc",
  "serde_json",
+ "serde_yaml",
  "tempfile",
  "tokio",
 ]

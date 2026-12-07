@@ -17,7 +17,7 @@ hullr compose up -d        # in a folder with compose.yaml
 hullr tui
 ```
 
-Commands and flags mirror Docker's (`run -d -it --rm -p -v -e --name --platform --restart`, `ps -a`, `logs -f`, `exec -it`, `build -t -f --build-arg --target`, `compose up/down/ps/logs/build/pull/run`, `compose up -d --build --force-recreate --no-deps`, `compose pull --ignore-buildable`, `compose run --rm -T -e --no-deps --service-ports`), so existing habits carry over. Listings take `--filter` and `--format` (Go templates), `inspect` prints Docker-shaped JSON, and the `container`, `image`, `volume`, `builder` and `system` groups work too. What is still missing compared to Docker, and why, is listed in `crates/hullr-cli/tests/docker-cli-missing.txt`; a test keeps that list accurate.
+Commands and flags mirror Docker's (`run -d -it --rm -p -v -e --name --platform --restart`, `ps -a`, `logs -f`, `exec -it`, `build -t -f --build-arg --target`, `compose up/down/ps/logs/build/pull/run/config`, `compose up -d --build --force-recreate --no-deps`, `compose pull --ignore-buildable`, `compose run --rm -T -e --no-deps --service-ports`, `compose config --format -q --services --volumes -o`), so existing habits carry over. Listings take `--filter` and `--format` (Go templates), `inspect` prints Docker-shaped JSON, and the `container`, `image`, `volume`, `builder` and `system` groups work too. What is still missing compared to Docker, and why, is listed in `crates/hullr-cli/tests/docker-cli-missing.txt`; a test keeps that list accurate.
 
 ### The TUI
 

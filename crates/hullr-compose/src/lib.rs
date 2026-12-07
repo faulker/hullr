@@ -244,6 +244,35 @@ pub fn load(opts: &ComposeOptions) -> Result<Project> {
 
 /// Like [`load`] with an explicit process environment (for tests).
 pub fn load_with_process_env(opts: &ComposeOptions, process: &BTreeMap<String, String>) -> Result<Project> {
+    load_full(opts, process).map(|(p, _)| p)
+}
+
+/// The project as `compose config` prints it: the merged, interpolated
+/// model (extends and includes applied) with the resolved project `name`
+/// first and services disabled by their profiles left out. The model is
+/// fully validated, so a bad file fails here like it would on `up`.
+pub fn config(opts: &ComposeOptions) -> Result<(Project, Value)> {
+    let process: BTreeMap<String, String> = std::env::vars().collect();
+    config_with_process_env(opts, &process)
+}
+
+/// Like [`config`] with an explicit process environment (for tests).
+pub fn config_with_process_env(opts: &ComposeOptions, process: &BTreeMap<String, String>) -> Result<(Project, Value)> {
+    let (project, root) = load_full(opts, process)?;
+    let Value::Mapping(mut root) = root else { unreachable!("load_full checks the root is a mapping") };
+    root.remove("version");
+    if let Some(Value::Mapping(svcs)) = root.get_mut("services") {
+        svcs.retain(|k, _| resolve::scalar(k).is_some_and(|k| project.services.contains_key(&k)));
+    }
+    let mut out = serde_yaml::Mapping::new();
+    out.insert("name".into(), Value::String(project.name.clone()));
+    root.remove("name");
+    out.extend(root);
+    Ok((project, Value::Mapping(out)))
+}
+
+/// Load the project and also return the merged model it was resolved from.
+fn load_full(opts: &ComposeOptions, process: &BTreeMap<String, String>) -> Result<(Project, Value)> {
     let dir = if opts.project_dir.is_absolute() {
         opts.project_dir.clone()
     } else {
@@ -352,7 +381,7 @@ pub fn load_with_process_env(opts: &ComposeOptions, process: &BTreeMap<String, S
         }
     }
 
-    Ok(Project { name, dir, services, volumes, networks, warnings })
+    Ok((Project { name, dir, services, volumes, networks, warnings }, model.root))
 }
 
 /// Top-level `volumes:` / `networks:` entries: `external` (bool or the

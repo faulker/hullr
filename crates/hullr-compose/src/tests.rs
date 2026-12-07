@@ -794,3 +794,30 @@ fn security_opt_changes_the_config_hash() {
     let b = ok("services: {a: {image: x, security_opt: [no-new-privileges]}}").config_hash("a");
     assert_ne!(a, b);
 }
+
+#[test]
+fn config_merges_interpolates_and_drops_disabled_services() {
+    let f = fx(&[
+        ("compose.yaml", "version: '3'\nservices:\n  a: {image: \"x:${TAG}\"}\n  dbg: {image: x, profiles: [debug]}\nvolumes: {data: {}}"),
+        ("compose.override.yaml", "services: {a: {environment: {K: v}}}"),
+    ]);
+    let mut env = BTreeMap::new();
+    env.insert("TAG".to_string(), "1.2".to_string());
+    let (p, v) = config_with_process_env(&opts(&f), &env).unwrap();
+    assert_eq!(p.name, "my_proj");
+    let m = v.as_mapping().unwrap();
+    assert_eq!(m.keys().next().and_then(Value::as_str), Some("name"));
+    assert_eq!(m.get("name").and_then(Value::as_str), Some("my_proj"));
+    assert!(m.get("version").is_none());
+    assert!(m.get("volumes").is_some());
+    let svcs = m.get("services").and_then(Value::as_mapping).unwrap();
+    assert_eq!(svcs.keys().filter_map(Value::as_str).collect::<Vec<_>>(), ["a"]);
+    assert_eq!(svcs["a"]["image"].as_str(), Some("x:1.2"));
+    assert_eq!(svcs["a"]["environment"]["K"].as_str(), Some("v"));
+}
+
+#[test]
+fn config_reports_invalid_files() {
+    let f = fx(&[("compose.yaml", "services: {a: {image: x, depends_on: [missing]}}")]);
+    assert!(config_with_process_env(&opts(&f), &BTreeMap::new()).is_err());
+}

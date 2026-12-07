@@ -69,6 +69,24 @@ pub enum ComposeCmd {
     Run(ComposeRunArgs),
     /// List projects
     Ls,
+    /// Validate and print the merged compose model
+    Config {
+        /// Output format: yaml or json
+        #[arg(long, default_value = "yaml", value_parser = ["yaml", "json"])]
+        format: String,
+        /// Only validate, print nothing
+        #[arg(short, long)]
+        quiet: bool,
+        /// Print the service names, one per line
+        #[arg(long)]
+        services: bool,
+        /// Print the volume names, one per line
+        #[arg(long)]
+        volumes: bool,
+        /// Write the output to this file instead of stdout
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
 }
 
 /// `hullr compose run` flags.
