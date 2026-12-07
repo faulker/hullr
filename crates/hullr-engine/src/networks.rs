@@ -1,15 +1,27 @@
-//! Sandbox networks: per-network addresses and `/etc/hosts` peers.
+//! Sandbox networks: per-network addresses, name resolution and the
+//! network view front ends show.
 //!
 //! Records are the source of truth. A container's address on each network
 //! is picked at create (unique among the records on that network) and kept
-//! in its record. Its `/etc/hosts` lists every container sharing one of its
-//! networks (name and aliases), and is rewritten for all of them whenever a
-//! member is created or removed, so containers from different compose
-//! projects on one external network resolve each other.
+//! in its record. Peers (every container sharing one of its networks, by
+//! name and aliases) resolve through each network's embedded DNS server:
+//! whenever a member is created, started or removed the engine rewrites
+//! that network's DNS table (`sandboxes/<net>/dns.json`), per member, so
+//! containers from different compose projects on one external network
+//! resolve each other. Containers created without embedded DNS (turned off
+//! in the defaults, or made by an older hullr) get their peers written
+//! into `/etc/hosts` instead.
+//!
+//! DNS settings resolve most specific first: the container's own, then its
+//! network's ([`NetworkConfig`]), then the defaults ([`NetworkDefaults`]),
+//! then the host's resolv.conf.
 
 use crate::records::Record;
 use crate::Engine;
-use hullr_core::{labels, ContainerSpec, Error, NetworkMode, Result};
+use hullr_core::{
+    labels, ContainerSpec, DnsRecord, DnsRecordKind, Error, NetworkConfig, NetworkDefaults, NetworkMode, Result,
+};
+use hullr_runtime::dns::{DnsClient, DnsTable};
 
 /// All records, with any missing network address filled in from what the
 /// container really uses: its runtime spec, else the address the shim
@@ -83,7 +95,7 @@ fn run_ip(s: &hullr_runtime::RunSpec, net: &str) -> Option<String> {
 /// recreates. Call under the create lock.
 pub fn assign(engine: &Engine, spec: &mut ContainerSpec, key: &str, existing: &[Record]) -> Result<()> {
     for (net, want) in spec.sandbox_networks() {
-        let subnet = engine.runtime.ensure_sandbox(&net)?;
+        let subnet = ensure(engine, &net, existing)?;
         let ip = pick_ip(subnet, key, want, &used_ips(&net, existing))
             .map_err(|ip| Error::Conflict(format!("address {ip} is already in use on network '{net}'")))?;
         set_ip(spec, &net, ip);
@@ -136,11 +148,38 @@ pub fn networks_of(r: &Record, all: &[Record]) -> Vec<String> {
     netns_owner(r, all).spec.sandbox_networks().into_iter().map(|(n, _)| n).collect()
 }
 
-/// `/etc/hosts` entries for `r`: its own `extra_hosts`, then every name on
-/// the networks it shares. Its own compose project wins name clashes, then
-/// the earlier (primary first) network.
+/// Start the sandbox of `net` if needed, with its settings; returns its
+/// subnet. A running sandbox without DNS (from an older hullr) is replaced
+/// when no record in `recs` uses it.
+pub fn ensure(engine: &Engine, net: &str, recs: &[Record]) -> Result<u8> {
+    let cfg = crate::netconfig::get(&engine.paths, net)?;
+    let defaults = crate::netconfig::defaults(&engine.paths)?;
+    let used = recs.iter().any(|r| r.spec.sandbox_networks().iter().any(|(n, _)| n == net));
+    let opts = hullr_runtime::SandboxOpts {
+        subnet: cfg.and_then(|c| c.subnet),
+        first: defaults.subnet_start,
+        replace_without_dns: defaults.embedded_dns && !used,
+    };
+    engine.runtime.ensure_sandbox(net, &opts)
+}
+
+/// `/etc/hosts` entries for `r` without embedded DNS: its own
+/// `extra_hosts`, then its [`peers`].
 pub fn hosts(r: &Record, all: &[Record]) -> Vec<(String, String)> {
     let mut out = r.spec.extra_hosts.clone();
+    for (n, ip) in peers(r, all) {
+        if !out.iter().any(|(h, _)| *h == n) {
+            out.push((n, ip));
+        }
+    }
+    out
+}
+
+/// Every name `r` resolves on the networks it shares, with its address.
+/// Its own compose project wins name clashes, then the earlier (primary
+/// first) network.
+pub fn peers(r: &Record, all: &[Record]) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
     let nets = networks_of(r, all);
     let project = r.label(labels::PROJECT);
     let mut members: Vec<(bool, usize, &Record, String)> = Vec::new();
@@ -151,11 +190,11 @@ pub fn hosts(r: &Record, all: &[Record]) -> Vec<(String, String)> {
         }
     }
     members.sort_by(|a, b| (a.0, a.1, &a.2.name).cmp(&(b.0, b.1, &b.2.name)));
-    for (_, _, o, ip) in members {
+    for (_, rank, o, ip) in members {
         // The member itself, then containers sharing its netns.
         let joined = all.iter().filter(|j| j.id != o.id && netns_owner(j, all).id == o.id);
         for c in std::iter::once(o).chain(joined) {
-            for name in std::iter::once(&c.name).chain(&c.spec.aliases) {
+            for name in std::iter::once(&c.name).chain(&c.spec.aliases_on(&nets[rank])) {
                 if !out.iter().any(|(h, _)| h == name) {
                     out.push((name.clone(), ip.clone()));
                 }
@@ -165,28 +204,151 @@ pub fn hosts(r: &Record, all: &[Record]) -> Vec<(String, String)> {
     out
 }
 
-/// Rewrite `/etc/hosts` of every container on any of `nets` (members and
-/// containers joined to them) from the current records.
+/// Bring name resolution up to date for every container on any of `nets`:
+/// rewrite each network's DNS table, and the `/etc/hosts` of members that
+/// do not use embedded DNS.
 pub fn refresh(engine: &Engine, nets: &[String]) -> Result<()> {
     if nets.is_empty() {
         return Ok(());
     }
     let all = load(engine)?;
+    let defaults = crate::netconfig::defaults(&engine.paths)?;
     for r in &all {
         if !networks_of(r, &all).iter().any(|n| nets.contains(n)) {
             continue;
         }
-        match engine.runtime.set_hosts(&r.id, &hosts(r, &all)) {
-            Ok(()) | Err(Error::NotFound(_)) => {}
+        let embedded = match engine.runtime.run_spec(&r.id) {
+            Ok(s) => s.embedded_dns,
+            Err(Error::NotFound(_)) | Err(Error::Unsupported(_)) => continue,
+            Err(e) => return Err(e),
+        };
+        let entries = if embedded { r.spec.extra_hosts.clone() } else { hosts(r, &all) };
+        match engine.runtime.set_hosts(&r.id, &entries) {
+            Ok(()) | Err(Error::NotFound(_)) | Err(Error::Unsupported(_)) => {}
             Err(e) => return Err(e),
         }
+    }
+    for net in nets {
+        let cfg = crate::netconfig::get(&engine.paths, net)?.unwrap_or_default();
+        engine.runtime.set_dns_table(net, &table(net, &all, &cfg, &defaults))?;
     }
     Ok(())
 }
 
-/// Every network: the sandboxes on disk plus any that records name, each
-/// with the containers attached directly (not those joining a member's
-/// netns). Sorted by name.
+/// The DNS table of `net`: for every member address, the names that member
+/// resolves and its own upstream servers.
+pub fn table(net: &str, all: &[Record], cfg: &NetworkConfig, defaults: &NetworkDefaults) -> DnsTable {
+    let mut t = DnsTable {
+        internal: cfg.internal,
+        upstreams: first_set(&[&cfg.dns_upstreams, &defaults.dns_upstreams]),
+        search: first_set(&[&cfg.dns_search, &defaults.dns_search]),
+        ..Default::default()
+    };
+    for o in all {
+        let Some(ip) = o.spec.sandbox_networks().into_iter().find(|(n, _)| n == net).and_then(|(_, ip)| ip) else {
+            continue;
+        };
+        t.clients.insert(ip, DnsClient { names: peers(o, all), upstreams: o.spec.dns.clone() });
+    }
+    t
+}
+
+/// The first non-empty list, else an empty one.
+fn first_set(lists: &[&Vec<String>]) -> Vec<String> {
+    lists.iter().find(|l| !l.is_empty()).map(|l| l.to_vec()).unwrap_or_default()
+}
+
+/// The names `net`'s DNS server answers, network-wide (each member's name
+/// and aliases, then containers sharing a member's netns), sorted by name.
+/// A name two members claim is listed for both.
+pub fn records_of(net: &str, all: &[Record]) -> Vec<DnsRecord> {
+    let mut out = Vec::new();
+    for o in all {
+        let Some(ip) = o.spec.sandbox_networks().into_iter().find(|(n, _)| n == net).and_then(|(_, ip)| ip) else {
+            continue;
+        };
+        let rec = |name: &str, c: &Record, kind| DnsRecord { name: name.into(), ip: ip.clone(), container: c.name.clone(), kind };
+        out.push(rec(&o.name, o, DnsRecordKind::Name));
+        out.extend(o.spec.aliases_on(net).iter().map(|a| rec(a, o, DnsRecordKind::Alias)));
+        for j in all.iter().filter(|j| j.id != o.id && netns_owner(j, all).id == o.id) {
+            out.extend(std::iter::once(&j.name).chain(&j.spec.aliases).map(|n| rec(n, j, DnsRecordKind::Joined)));
+        }
+    }
+    out.sort_by(|a, b| (&a.name, &a.container).cmp(&(&b.name, &b.container)));
+    out.dedup();
+    out
+}
+
+/// How a new container resolves names.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DnsPlan {
+    pub embedded: bool,
+    /// resolv.conf nameservers (empty: from the host's).
+    pub nameservers: Vec<String>,
+    pub search: Vec<String>,
+    pub options: Vec<String>,
+    /// Every network it is on is internal.
+    pub internal: bool,
+}
+
+/// What a container's primary sandbox network offers.
+pub struct PrimaryNet<'a> {
+    pub cfg: &'a NetworkConfig,
+    /// Its DNS server address, when one runs.
+    pub dns: Option<String>,
+}
+
+/// Resolve `spec`'s DNS settings: its own, then its primary network's
+/// (`primary`, None when it is not on a sandbox), then `defaults`.
+/// `internal` says whether all its networks are internal.
+pub fn dns_plan(spec: &ContainerSpec, primary: Option<PrimaryNet>, defaults: &NetworkDefaults, internal: bool) -> DnsPlan {
+    let none = Vec::new();
+    let (net_up, net_search) = primary.as_ref().map(|p| (&p.cfg.dns_upstreams, &p.cfg.dns_search)).unwrap_or((&none, &none));
+    let gateway = primary.as_ref().and_then(|p| p.dns.clone()).filter(|_| defaults.embedded_dns);
+    let nameservers = match &gateway {
+        Some(gw) => vec![gw.clone()],
+        None => first_set(&[&spec.dns, net_up, &defaults.dns_upstreams]),
+    };
+    DnsPlan {
+        embedded: gateway.is_some(),
+        nameservers,
+        search: first_set(&[&spec.dns_search, net_search, &defaults.dns_search]),
+        options: first_set(&[&spec.dns_options, &defaults.dns_options]),
+        internal,
+    }
+}
+
+/// [`dns_plan`] for `spec` from the settings on disk. `existing` finds the
+/// owner of a joined (`NetworkMode::Container`) container's netns.
+pub fn plan_for(engine: &Engine, spec: &ContainerSpec, existing: &[Record]) -> Result<DnsPlan> {
+    let defaults = crate::netconfig::defaults(&engine.paths)?;
+    let owner_spec = match &spec.network {
+        NetworkMode::Container(x) => existing.iter().find(|o| &o.id == x || &o.name == x).map(|o| &netns_owner(o, existing).spec),
+        _ => Some(spec),
+    };
+    let nets = owner_spec.map(|s| s.sandbox_networks()).unwrap_or_default();
+    let mut cfgs = Vec::new();
+    for (n, _) in &nets {
+        cfgs.push(crate::netconfig::get(&engine.paths, n)?.unwrap_or_else(|| NetworkConfig { name: n.clone(), ..Default::default() }));
+    }
+    let internal = !cfgs.is_empty() && cfgs.iter().all(|c| c.internal);
+    let primary = match cfgs.first() {
+        Some(cfg) => {
+            let dns = match engine.runtime.sandbox_dns(&cfg.name) {
+                Ok(d) => d,
+                Err(Error::Unsupported(_)) => None,
+                Err(e) => return Err(e),
+            };
+            Some(PrimaryNet { cfg, dns })
+        }
+        None => None,
+    };
+    Ok(dns_plan(spec, primary, &defaults, internal))
+}
+
+/// Every network: the sandboxes on disk, the configured ones and any that
+/// records name, each with the containers attached directly (not those
+/// joining a member's netns), its DNS records and settings. Sorted by name.
 pub fn list(engine: &Engine) -> Result<Vec<hullr_core::NetworkInfo>> {
     let sandboxes = match engine.runtime.list_sandboxes() {
         Ok(s) => s,
@@ -196,35 +358,75 @@ pub fn list(engine: &Engine) -> Result<Vec<hullr_core::NetworkInfo>> {
     };
     let recs = load(engine)?;
     let running: Vec<bool> = recs.iter().map(|r| engine.is_running(&r.id)).collect();
-    Ok(collect(sandboxes, &recs, &running))
+    let cfgs = crate::netconfig::list(&engine.paths)?;
+    let defaults = crate::netconfig::defaults(&engine.paths)?;
+    let mut out = collect(sandboxes, &recs, &running, &cfgs, &defaults);
+    for n in &mut out {
+        n.stats = engine.runtime.dns_stats(&n.name).unwrap_or(None);
+    }
+    Ok(out)
 }
 
-/// Merge sandboxes and record attachments (`running[i]` is for `recs[i]`).
-fn collect(sandboxes: Vec<hullr_runtime::SandboxInfo>, recs: &[Record], running: &[bool]) -> Vec<hullr_core::NetworkInfo> {
+fn collect(
+    sandboxes: Vec<hullr_runtime::SandboxInfo>,
+    recs: &[Record],
+    running: &[bool],
+    cfgs: &[NetworkConfig],
+    defaults: &NetworkDefaults,
+) -> Vec<hullr_core::NetworkInfo> {
     let mut out: Vec<hullr_core::NetworkInfo> = sandboxes
         .into_iter()
         .map(|s| hullr_core::NetworkInfo {
             name: s.name,
             subnet: format!("10.{}.0.0/{}", s.subnet, hullr_core::SANDBOX_PREFIX),
+            gateway: hullr_core::sandbox_gateway(s.subnet),
             running: s.running,
-            containers: vec![],
+            dns: s.dns,
+            ..Default::default()
         })
         .collect();
+    let slot = |out: &mut Vec<hullr_core::NetworkInfo>, net: &str| match out.iter().position(|n| n.name == net) {
+        Some(i) => i,
+        None => {
+            out.push(hullr_core::NetworkInfo { name: net.to_string(), ..Default::default() });
+            out.len() - 1
+        }
+    };
+    for c in cfgs {
+        slot(&mut out, &c.name);
+    }
     for (r, up) in recs.iter().zip(running) {
         for (net, ip) in r.spec.sandbox_networks() {
-            let i = match out.iter().position(|n| n.name == net) {
-                Some(i) => i,
-                None => {
-                    out.push(hullr_core::NetworkInfo { name: net, ..Default::default() });
-                    out.len() - 1
-                }
-            };
-            out[i].containers.push(hullr_core::NetworkMember { id: r.id.clone(), name: r.name.clone(), ip, running: *up });
+            let i = slot(&mut out, &net);
+            out[i].containers.push(hullr_core::NetworkMember {
+                id: r.id.clone(),
+                name: r.name.clone(),
+                ip,
+                running: *up,
+                hostname: r.spec.hostname.clone().unwrap_or_else(|| r.id.chars().take(12).collect()),
+                aliases: r.spec.aliases_on(&net),
+                dns: r.spec.dns.clone(),
+            });
         }
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     for n in &mut out {
         n.containers.sort_by(|a, b| a.name.cmp(&b.name));
+        let cfg = cfgs.iter().find(|c| c.name == n.name);
+        let empty = NetworkConfig::default();
+        let c = cfg.unwrap_or(&empty);
+        n.configured = cfg.is_some();
+        n.internal = c.internal;
+        n.labels = c.labels.clone();
+        n.upstreams = first_set(&[&c.dns_upstreams, &defaults.dns_upstreams]);
+        n.search = first_set(&[&c.dns_search, &defaults.dns_search]);
+        if n.subnet.is_empty() {
+            if let Some(sub) = c.subnet {
+                n.subnet = format!("10.{sub}.0.0/{}", hullr_core::SANDBOX_PREFIX);
+                n.gateway = hullr_core::sandbox_gateway(sub);
+            }
+        }
+        n.records = records_of(&n.name, recs);
     }
     out
 }
@@ -271,7 +473,7 @@ mod tests {
     #[test]
     fn set_ip_targets_primary_or_extra() {
         let mut s = ContainerSpec { network: sandbox("a"), ..Default::default() };
-        s.networks = vec![NetworkAttach { name: "b".into(), ip: None }];
+        s.networks = vec![NetworkAttach { name: "b".into(), ..Default::default() }];
         set_ip(&mut s, "a", "10.89.0.2".into());
         set_ip(&mut s, "b", "10.90.0.2".into());
         assert_eq!(s.ip.as_deref(), Some("10.89.0.2"));
@@ -281,7 +483,7 @@ mod tests {
     #[test]
     fn hosts_span_projects_on_shared_network() {
         let mut web = rec("web", "a", sandbox("a"), Some("10.89.0.2"), &["web"]);
-        web.spec.networks = vec![NetworkAttach { name: "shared".into(), ip: Some("10.90.0.2".into()) }];
+        web.spec.networks = vec![NetworkAttach { name: "shared".into(), ip: Some("10.90.0.2".into()), aliases: vec![] }];
         let db = rec("db", "a", sandbox("a"), Some("10.89.0.3"), &["db"]);
         let proxy = rec("proxy", "b", sandbox("shared"), Some("10.90.0.4"), &["proxy"]);
         let other = rec("other", "b", sandbox("b"), Some("10.91.0.5"), &["other"]);
@@ -324,23 +526,120 @@ mod tests {
 
     #[test]
     fn collect_merges_sandboxes_and_members() {
-        let sb = |name: &str, subnet: u8, running: bool| hullr_runtime::SandboxInfo { name: name.into(), subnet, running };
+        let sb = |name: &str, subnet: u8, running: bool| hullr_runtime::SandboxInfo { name: name.into(), subnet, running, dns: running };
         let mut web = rec("web", "a", sandbox("a"), Some("10.89.0.2"), &[]);
-        web.spec.networks = vec![NetworkAttach { name: "shared".into(), ip: Some("10.90.0.2".into()) }];
+        web.spec.networks = vec![NetworkAttach { name: "shared".into(), ip: Some("10.90.0.2".into()), aliases: vec![] }];
         let ghost = rec("g", "b", sandbox("gone"), Some("10.91.0.2"), &[]);
         let host = rec("h", "b", NetworkMode::Host, None, &[]);
-        let out = collect(vec![sb("shared", 90, true), sb("a", 89, false)], &[web, ghost, host], &[true, false, true]);
+        web.spec.networks[0].aliases = vec!["api".into()];
+        web.spec.dns = vec!["9.9.9.9".into()];
+        let cfgs = vec![
+            NetworkConfig { name: "shared".into(), internal: true, dns_search: vec!["corp".into()], ..Default::default() },
+            NetworkConfig { name: "planned".into(), subnet: Some(120), ..Default::default() },
+        ];
+        let defaults = NetworkDefaults { dns_upstreams: vec!["1.1.1.1".into()], ..Default::default() };
+        let out = collect(vec![sb("shared", 90, true), sb("a", 89, false)], &[web, ghost, host], &[true, false, true], &cfgs, &defaults);
 
-        assert_eq!(out.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["a", "gone", "shared"]);
-        assert_eq!((out[0].subnet.as_str(), out[0].running), ("10.89.0.0/16", false));
+        assert_eq!(out.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["a", "gone", "planned", "shared"]);
+        assert_eq!((out[0].subnet.as_str(), out[0].running, out[0].gateway.as_str()), ("10.89.0.0/16", false, "10.89.0.1"));
+        assert!(!out[0].configured && !out[0].dns);
         assert_eq!(out[1].subnet, "", "named by a record only");
-        let shared = &out[2];
-        assert!(shared.running);
+        assert_eq!((out[2].subnet.as_str(), out[2].gateway.as_str(), out[2].configured), ("10.120.0.0/16", "10.120.0.1", true));
+        let shared = &out[3];
+        assert!(shared.running && shared.dns && shared.internal);
+        assert_eq!((shared.upstreams.clone(), shared.search.clone()), (vec!["1.1.1.1".to_string()], vec!["corp".to_string()]));
         assert_eq!(shared.containers.len(), 1);
         assert_eq!(
             shared.containers[0],
-            hullr_core::NetworkMember { id: "web".into(), name: "a-web-1".into(), ip: Some("10.90.0.2".into()), running: true }
+            hullr_core::NetworkMember {
+                id: "web".into(),
+                name: "a-web-1".into(),
+                ip: Some("10.90.0.2".into()),
+                running: true,
+                hostname: "web".into(),
+                aliases: vec!["api".into()],
+                dns: vec!["9.9.9.9".into()],
+            }
         );
+        let names: Vec<(&str, DnsRecordKind)> = shared.records.iter().map(|r| (r.name.as_str(), r.kind)).collect();
+        assert_eq!(names, [("a-web-1", DnsRecordKind::Name), ("api", DnsRecordKind::Alias)]);
+        assert!(out[0].records.iter().all(|r| r.name != "api"), "alias is for shared only");
+    }
+
+    #[test]
+    fn records_list_joined_containers_under_the_owner_address() {
+        let owner = rec("vpn", "a", sandbox("a"), Some("10.89.0.2"), &["vpn"]);
+        let joiner = rec("app", "a", NetworkMode::Container("vpn".into()), None, &["app"]);
+        let r = records_of("a", &[owner, joiner]);
+        let got: Vec<(&str, &str, DnsRecordKind)> = r.iter().map(|r| (r.name.as_str(), r.ip.as_str(), r.kind)).collect();
+        assert_eq!(
+            got,
+            [
+                ("a-app-1", "10.89.0.2", DnsRecordKind::Joined),
+                ("a-vpn-1", "10.89.0.2", DnsRecordKind::Name),
+                ("app", "10.89.0.2", DnsRecordKind::Joined),
+                ("vpn", "10.89.0.2", DnsRecordKind::Alias),
+            ]
+        );
+    }
+
+    #[test]
+    fn table_holds_each_members_view_and_upstreams() {
+        let a_db = rec("db", "a", sandbox("shared"), Some("10.90.0.2"), &["db"]);
+        let b_db = rec("db2", "b", sandbox("shared"), Some("10.90.0.3"), &["db"]);
+        let mut b_app = rec("app", "b", sandbox("shared"), Some("10.90.0.4"), &["app"]);
+        b_app.spec.dns = vec!["9.9.9.9".into()];
+        b_app.spec.extra_hosts = vec![("ext".into(), "1.2.3.4".into())];
+        let all = vec![a_db, b_db, b_app];
+        let cfg = NetworkConfig { name: "shared".into(), dns_search: vec!["corp".into()], ..Default::default() };
+        let defaults = NetworkDefaults { dns_upstreams: vec!["1.1.1.1".into()], ..Default::default() };
+        let t = table("shared", &all, &cfg, &defaults);
+        assert_eq!((t.upstreams.clone(), t.search.clone(), t.internal), (vec!["1.1.1.1".to_string()], vec!["corp".to_string()], false));
+        assert_eq!(t.clients.len(), 3);
+        assert_eq!(t.lookup("10.90.0.4", "db").unwrap().to_string(), "10.90.0.3", "own project wins");
+        assert_eq!(t.lookup("10.90.0.2", "db").unwrap().to_string(), "10.90.0.2");
+        assert_eq!(t.lookup("10.90.0.4", "ext"), None, "extra hosts stay in /etc/hosts");
+        assert_eq!(t.clients["10.90.0.4"].upstreams, ["9.9.9.9"]);
+        let internal = NetworkConfig { internal: true, ..cfg };
+        assert!(table("shared", &all, &internal, &defaults).internal);
+    }
+
+    #[test]
+    fn dns_plan_precedence() {
+        let defaults = NetworkDefaults {
+            dns_upstreams: vec!["1.1.1.1".into()],
+            dns_search: vec!["def".into()],
+            dns_options: vec!["ndots:2".into()],
+            ..Default::default()
+        };
+        let cfg = NetworkConfig { name: "n".into(), dns_upstreams: vec!["8.8.8.8".into()], dns_search: vec!["net".into()], ..Default::default() };
+        let mut spec = ContainerSpec { network: sandbox("n"), ..Default::default() };
+        let with_dns = || Some(PrimaryNet { cfg: &cfg, dns: Some("10.89.0.1".into()) });
+        let p = dns_plan(&spec, with_dns(), &defaults, false);
+        assert_eq!(p, DnsPlan {
+            embedded: true,
+            nameservers: vec!["10.89.0.1".into()],
+            search: vec!["net".into()],
+            options: vec!["ndots:2".into()],
+            internal: false,
+        });
+        // Its own settings win; upstreams stay in the DNS table.
+        spec.dns = vec!["9.9.9.9".into()];
+        spec.dns_search = vec!["own".into()];
+        let p = dns_plan(&spec, with_dns(), &defaults, true);
+        assert_eq!((p.nameservers, p.search, p.internal), (vec!["10.89.0.1".to_string()], vec!["own".to_string()], true));
+        // No DNS server (old sandbox or turned off): upstreams by precedence.
+        let p = dns_plan(&spec, Some(PrimaryNet { cfg: &cfg, dns: None }), &defaults, false);
+        assert_eq!((p.embedded, p.nameservers), (false, vec!["9.9.9.9".to_string()]));
+        spec.dns.clear();
+        let p = dns_plan(&spec, Some(PrimaryNet { cfg: &cfg, dns: None }), &defaults, false);
+        assert_eq!(p.nameservers, ["8.8.8.8"]);
+        let off = NetworkDefaults { embedded_dns: false, ..defaults.clone() };
+        assert!(!dns_plan(&spec, with_dns(), &off, false).embedded);
+        let private = ContainerSpec::default();
+        let p = dns_plan(&private, None, &defaults, false);
+        assert_eq!((p.embedded, p.nameservers, p.search), (false, vec!["1.1.1.1".to_string()], vec!["def".to_string()]));
+        assert_eq!(dns_plan(&private, None, &NetworkDefaults::default(), false), DnsPlan::default());
     }
 
     /// Two compose projects on one external network, end to end from YAML.
@@ -378,9 +677,9 @@ mod tests {
     #[test]
     fn fill_uses_runtime_address_then_shim_default() {
         let mut spec = ContainerSpec { network: sandbox("shared"), ..Default::default() };
-        spec.networks = vec![NetworkAttach { name: "other".into(), ip: None }];
+        spec.networks = vec![NetworkAttach { name: "other".into(), ..Default::default() }];
         let actual = |n: &str| (n == "shared").then(|| "10.90.0.7".to_string());
-        let sbs = vec![hullr_runtime::SandboxInfo { name: "other".into(), subnet: 91, running: true }];
+        let sbs = vec![hullr_runtime::SandboxInfo { name: "other".into(), subnet: 91, running: true, dns: true }];
         assert!(fill(&mut spec, "c1", vec!["shared".into(), "other".into()], &actual, &sbs));
         assert_eq!(spec.ip.as_deref(), Some("10.90.0.7"), "the address it really has");
         assert_eq!(spec.networks[0].ip, Some(hullr_core::sandbox_ip(91, "c1", 0)), "what the shim derives");

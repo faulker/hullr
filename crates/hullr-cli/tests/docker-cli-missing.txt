@@ -306,9 +306,6 @@ container create --device-read-bps	phase 2
 container create --device-read-iops	phase 2
 container create --device-write-bps	phase 2
 container create --device-write-iops	phase 2
-container create --dns	phase 2
-container create --dns-option	phase 2
-container create --dns-search	phase 2
 container create --domainname	phase 2
 container create --expose	phase 2
 container create --gpus	excluded: no GPU runtime
@@ -316,7 +313,6 @@ container create --hostname -h	phase 2
 container create --init	phase 2
 container create --io-maxbandwidth	excluded: Windows only
 container create --io-maxiops	excluded: Windows only
-container create --ip	phase 4
 container create --ip6	phase 4
 container create --ipc	phase 2
 container create --isolation	excluded: Windows only
@@ -330,7 +326,6 @@ container create --memory-reservation	phase 2
 container create --memory-swap	phase 2
 container create --memory-swappiness	excluded: cgroup v1 only
 container create --mount	phase 2
-container create --network-alias	phase 4
 container create --oom-kill-disable	excluded: cgroup v1 only
 container create --oom-score-adj	phase 2
 container create --pid	phase 2
@@ -381,9 +376,6 @@ container run --device-read-bps	phase 2
 container run --device-read-iops	phase 2
 container run --device-write-bps	phase 2
 container run --device-write-iops	phase 2
-container run --dns	phase 2
-container run --dns-option	phase 2
-container run --dns-search	phase 2
 container run --domainname	phase 2
 container run --expose	phase 2
 container run --gpus	excluded: no GPU runtime
@@ -391,7 +383,6 @@ container run --hostname -h	phase 2
 container run --init	phase 2
 container run --io-maxbandwidth	excluded: Windows only
 container run --io-maxiops	excluded: Windows only
-container run --ip	phase 4
 container run --ip6	phase 4
 container run --ipc	phase 2
 container run --isolation	excluded: Windows only
@@ -405,7 +396,6 @@ container run --memory-reservation	phase 2
 container run --memory-swap	phase 2
 container run --memory-swappiness	excluded: cgroup v1 only
 container run --mount	phase 2
-container run --network-alias	phase 4
 container run --oom-kill-disable	excluded: cgroup v1 only
 container run --oom-score-adj	phase 2
 container run --pid	phase 2
@@ -457,9 +447,6 @@ create --device-read-bps	phase 2
 create --device-read-iops	phase 2
 create --device-write-bps	phase 2
 create --device-write-iops	phase 2
-create --dns	phase 2
-create --dns-option	phase 2
-create --dns-search	phase 2
 create --domainname	phase 2
 create --expose	phase 2
 create --gpus	excluded: no GPU runtime
@@ -467,7 +454,6 @@ create --hostname -h	phase 2
 create --init	phase 2
 create --io-maxbandwidth	excluded: Windows only
 create --io-maxiops	excluded: Windows only
-create --ip	phase 4
 create --ip6	phase 4
 create --ipc	phase 2
 create --isolation	excluded: Windows only
@@ -481,7 +467,6 @@ create --memory-reservation	phase 2
 create --memory-swap	phase 2
 create --memory-swappiness	excluded: cgroup v1 only
 create --mount	phase 2
-create --network-alias	phase 4
 create --oom-kill-disable	excluded: cgroup v1 only
 create --oom-score-adj	phase 2
 create --pid	phase 2
@@ -551,11 +536,25 @@ import	phase 3
 load	phase 3
 logs --details	excluded: one log driver
 manifest	phase 3
-network connect	phase 4
-network create	phase 4 (compose creates networks on first use)
-network disconnect	phase 4
-network prune	phase 4
-network rm	phase 4
+network connect --driver-opt	excluded: one bridge driver, IPv4 only, no links
+network connect --gw-priority	excluded: one bridge driver, IPv4 only, no links
+network connect --ip6	excluded: one bridge driver, IPv4 only, no links
+network connect --link	excluded: one bridge driver, IPv4 only, no links
+network connect --link-local-ip	excluded: one bridge driver, IPv4 only, no links
+network create --attachable	excluded: one bridge driver, 10.N.0.0/16 subnets only
+network create --aux-address	excluded: one bridge driver, 10.N.0.0/16 subnets only
+network create --config-from	excluded: one bridge driver, 10.N.0.0/16 subnets only
+network create --config-only	excluded: one bridge driver, 10.N.0.0/16 subnets only
+network create --gateway	excluded: one bridge driver, 10.N.0.0/16 subnets only
+network create --ingress	excluded: one bridge driver, 10.N.0.0/16 subnets only
+network create --ip-range	excluded: one bridge driver, 10.N.0.0/16 subnets only
+network create --ipam-driver	excluded: one bridge driver, 10.N.0.0/16 subnets only
+network create --ipam-opt	excluded: one bridge driver, 10.N.0.0/16 subnets only
+network create --ipv4	excluded: one bridge driver, 10.N.0.0/16 subnets only
+network create --ipv6	excluded: one bridge driver, 10.N.0.0/16 subnets only
+network create --scope	excluded: one bridge driver, 10.N.0.0/16 subnets only
+network create --opt -o	excluded: one bridge driver
+network prune --filter	phase 4
 node	excluded: swarm
 pause	phase 2
 plugin	excluded: Docker engine plugins
@@ -587,9 +586,6 @@ run --device-read-bps	phase 2
 run --device-read-iops	phase 2
 run --device-write-bps	phase 2
 run --device-write-iops	phase 2
-run --dns	phase 2
-run --dns-option	phase 2
-run --dns-search	phase 2
 run --domainname	phase 2
 run --expose	phase 2
 run --gpus	excluded: no GPU runtime
@@ -597,7 +593,6 @@ run --hostname -h	phase 2
 run --init	phase 2
 run --io-maxbandwidth	excluded: Windows only
 run --io-maxiops	excluded: Windows only
-run --ip	phase 4
 run --ip6	phase 4
 run --ipc	phase 2
 run --isolation	excluded: Windows only
@@ -611,7 +606,6 @@ run --memory-reservation	phase 2
 run --memory-swap	phase 2
 run --memory-swappiness	excluded: cgroup v1 only
 run --mount	phase 2
-run --network-alias	phase 4
 run --oom-kill-disable	excluded: cgroup v1 only
 run --oom-score-adj	phase 2
 run --pid	phase 2

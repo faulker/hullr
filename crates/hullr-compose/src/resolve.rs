@@ -19,6 +19,7 @@ const SUPPORTED: &[&str] = &[
     "hostname", "platform", "labels", "tty", "stdin_open", "extra_hosts", "profiles",
     "mem_limit", "cpus", "tmpfs", "cap_add", "cap_drop", "devices",
     "network_mode", "networks", "shm_size", "group_add", "security_opt",
+    "dns", "dns_search", "dns_opt",
 ];
 /// Keys that are accepted and ignored without a warning (they carry no
 /// meaning for hullr).
@@ -68,7 +69,7 @@ fn as_f64(v: &Value) -> Option<f64> {
     }
 }
 
-fn string_list(svc: &str, key: &str, v: &Value) -> Result<Vec<String>> {
+pub(crate) fn string_list(svc: &str, key: &str, v: &Value) -> Result<Vec<String>> {
     match v {
         Value::Sequence(s) => s
             .iter()
@@ -82,7 +83,7 @@ fn string_list(svc: &str, key: &str, v: &Value) -> Result<Vec<String>> {
 
 /// `KEY=VALUE` list or `KEY: VALUE` map into ordered pairs; a missing value
 /// is `None`.
-fn kv_pairs(svc: &str, key: &str, v: &Value) -> Result<Vec<(String, Option<String>)>> {
+pub(crate) fn kv_pairs(svc: &str, key: &str, v: &Value) -> Result<Vec<(String, Option<String>)>> {
     match v {
         Value::Mapping(m) => m
             .iter()
@@ -128,25 +129,27 @@ fn resolve_networks(ctx: &mut Ctx, svc: &str, v: Option<&Value>) -> Result<Vec<S
         Value::Sequence(items) => {
             for it in items {
                 let key = scalar(it).ok_or_else(|| invalid(svc, "'networks' entries must be strings"))?;
-                out.push(ServiceNetwork { key, aliases: vec![] });
+                out.push(ServiceNetwork { key, aliases: vec![], ipv4_address: None });
             }
         }
         Value::Mapping(m) => {
             for (k, opts) in m {
                 let key = scalar(k).ok_or_else(|| invalid(svc, "'networks' keys must be strings"))?;
                 let mut aliases = vec![];
+                let mut ipv4_address = None;
                 if let Value::Mapping(o) = opts {
                     for ok in o.keys() {
                         match ok.as_str().unwrap_or("?") {
-                            "aliases" => {}
+                            "aliases" | "ipv4_address" => {}
                             other => ctx.warnings.push(format!("service '{svc}': network option '{other}' on '{key}' ignored")),
                         }
                     }
                     if let Some(a) = o.get("aliases").filter(|a| !a.is_null()) {
                         aliases = string_list(svc, "aliases", a)?;
                     }
+                    ipv4_address = o.get("ipv4_address").filter(|a| !a.is_null()).and_then(scalar);
                 }
-                out.push(ServiceNetwork { key, aliases });
+                out.push(ServiceNetwork { key, aliases, ipv4_address });
             }
         }
         _ => return Err(invalid(svc, "'networks' must be a list or a mapping")),
@@ -320,6 +323,9 @@ pub fn resolve_service(ctx: &mut Ctx, name: &str, m: &Mapping) -> Result<Service
         network_mode,
         networks,
         shm_size: text("shm_size")?.map(|s| parse_bytes(&s).map_err(|e| invalid(name, e))).transpose()?,
+        dns: get("dns").map(|v| string_list(name, "dns", v)).transpose()?.unwrap_or_default(),
+        dns_search: get("dns_search").map(|v| string_list(name, "dns_search", v)).transpose()?.unwrap_or_default(),
+        dns_opt: get("dns_opt").map(|v| string_list(name, "dns_opt", v)).transpose()?.unwrap_or_default(),
         group_add: get("group_add").map(|v| string_list(name, "group_add", v)).transpose()?.unwrap_or_default(),
         security_opt,
     })

@@ -1,8 +1,8 @@
-//! info, version, events, disk usage, prune, volumes, networks, build
+//! info, version, events, disk usage, prune, volumes, build
 //! cache, emulation.
 
 use super::containers::join_labels;
-use crate::cli::{BuilderCmd, EmulationCmd, EventsArgs, FormatArg, Global, InspectArgs, NetworkCmd, PruneArgs, SystemCmd, VolumeCmd};
+use crate::cli::{BuilderCmd, EmulationCmd, EventsArgs, FormatArg, Global, InspectArgs, PruneArgs, SystemCmd, VolumeCmd};
 use crate::output::filter::{self, Filters};
 use crate::output::time::{self, rfc3339};
 use crate::output::{self, ago};
@@ -290,46 +290,6 @@ pub async fn volume(api: &dyn Api, v: VolumeCmd) -> Result<i32> {
     }
 }
 
-/// `hullr network ls` / `inspect`.
-pub async fn network(api: &dyn Api, n: NetworkCmd) -> Result<i32> {
-    match n {
-        NetworkCmd::Ls { filter, format, no_trunc: _, quiet } => {
-            let f = Filters::parse(&filter, &["driver", "name", "scope"])?;
-            let mut list = api.list_networks().await?;
-            list.retain(|n| f.any("name", |x| n.name.contains(x)) && f.any("driver", |d| d == "bridge") && f.any("scope", |s| s == "local"));
-            if quiet {
-                list.iter().for_each(|n| println!("{}", n.name));
-                return Ok(0);
-            }
-            let rows: Vec<Value> = list.iter().map(network_row).collect();
-            let headers = [
-                ("Name", "NAME"), ("Driver", "DRIVER"), ("Scope", "SCOPE"), ("Subnet", "SUBNET"),
-                ("Status", "STATUS"), ("Containers", "CONTAINERS"),
-            ];
-            output::rows(format.as_deref(), "table {{.Name}}\t{{.Driver}}\t{{.Subnet}}\t{{.Status}}\t{{.Containers}}", &headers, &rows)?;
-            Ok(0)
-        }
-        NetworkCmd::Inspect { format, verbose: _, names } => {
-            let a = InspectArgs { format, size: false, kind: Some("network".into()), targets: names };
-            super::inspect::run(api, a).await
-        }
-    }
-}
-
-/// One `network ls` row.
-fn network_row(n: &NetworkInfo) -> Value {
-    let status = match (n.running, n.subnet.is_empty()) {
-        (true, _) => "running",
-        (false, true) => "missing",
-        (false, false) => "stopped",
-    };
-    let up = n.containers.iter().filter(|c| c.running).count();
-    json!({
-        "Name": n.name, "Driver": "bridge", "Scope": "local", "Subnet": n.subnet, "Status": status,
-        "Containers": format!("{} ({up} running)", n.containers.len()),
-    })
-}
-
 /// A 64-digit hex name for an anonymous volume.
 fn random_name() -> Result<String> {
     use std::io::Read;
@@ -360,16 +320,6 @@ pub async fn emulation_enable(_g: &Global) -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn network_rows_show_status_and_counts() {
-        let m = |running| NetworkMember { running, ..Default::default() };
-        let n = NetworkInfo { name: "a".into(), subnet: "10.89.0.0/16".into(), running: true, containers: vec![m(true), m(false)] };
-        let r = network_row(&n);
-        assert_eq!((r["Status"].as_str(), r["Containers"].as_str()), (Some("running"), Some("2 (1 running)")));
-        assert_eq!(network_row(&NetworkInfo { running: false, ..n.clone() })["Status"], "stopped");
-        assert_eq!(network_row(&NetworkInfo { name: "g".into(), ..Default::default() })["Status"], "missing");
-    }
 
     #[test]
     fn prune_filter_values() {

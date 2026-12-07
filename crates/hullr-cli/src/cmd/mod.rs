@@ -6,6 +6,7 @@ mod containers;
 mod daemon;
 mod images;
 mod inspect;
+mod network;
 mod services;
 mod system;
 mod update;
@@ -93,7 +94,7 @@ pub async fn run(cli: Cli) -> Result<i32> {
         Command::Events(a) => system::events(api, a).await,
         Command::Version(a) => system::version(api, a).await,
         Command::Volume(v) => system::volume(api, v).await,
-        Command::Network(n) => system::network(api, n).await,
+        Command::Network(n) => network::run(api, n).await,
         Command::Compose(c) => compose::run(api, c).await,
         Command::System(s) => system::run(api, s).await,
         Command::Info(a) => system::info(api, a).await,

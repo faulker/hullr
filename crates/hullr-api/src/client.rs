@@ -199,6 +199,27 @@ impl Api for Client {
     async fn inspect_network(&self, name: &str) -> Result<NetworkInfo> {
         self.call("inspect_network", json!({ "name": name }), None).await
     }
+    async fn create_network(&self, cfg: NetworkConfig) -> Result<NetworkInfo> {
+        self.call("create_network", json!({ "cfg": cfg }), None).await
+    }
+    async fn remove_network(&self, name: &str, force: bool) -> Result<()> {
+        self.call("remove_network", json!({ "name": name, "force": force }), None).await
+    }
+    async fn prune_networks(&self) -> Result<Vec<String>> {
+        self.call("prune_networks", Value::Null, None).await
+    }
+    async fn connect_network(&self, req: NetworkConnect) -> Result<()> {
+        self.call("connect_network", json!({ "req": req }), None).await
+    }
+    async fn disconnect_network(&self, network: &str, container: &str) -> Result<()> {
+        self.call("disconnect_network", json!({ "network": network, "container": container }), None).await
+    }
+    async fn network_defaults(&self) -> Result<NetworkDefaults> {
+        self.call("network_defaults", Value::Null, None).await
+    }
+    async fn set_network_defaults(&self, d: NetworkDefaults) -> Result<NetworkDefaults> {
+        self.call("set_network_defaults", json!({ "defaults": d }), None).await
+    }
     async fn list_volumes(&self) -> Result<Vec<VolumeInfo>> {
         self.call("list_volumes", Value::Null, None).await
     }

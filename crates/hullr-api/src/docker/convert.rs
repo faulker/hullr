@@ -171,9 +171,14 @@ pub fn spec_from_create(body: &Value, name: Option<String>, platform: Option<&st
         "host" => NetworkMode::Host,
         "none" => NetworkMode::None,
         m if m.starts_with("container:") => NetworkMode::Container(m["container:".len()..].to_string()),
-        // "default", "bridge" and user networks all get hullr's private network.
-        _ => NetworkMode::Private,
+        // "default" and "bridge" get hullr's private network, any other name is a user-defined one.
+        "" | "default" | "bridge" => NetworkMode::Private,
+        name => NetworkMode::Sandbox(name.to_string()),
     };
+    spec.dns = strings(hc.get("Dns")).unwrap_or_default();
+    spec.dns_search = strings(hc.get("DnsSearch")).unwrap_or_default();
+    spec.dns_options = strings(hc.get("DnsOptions")).unwrap_or_default();
+    apply_endpoints(&mut spec, body.get("NetworkingConfig"))?;
 
     for h in strings(hc.get("ExtraHosts")).unwrap_or_default() {
         let (host, ip) = h.split_once(':').ok_or_else(|| Error::Invalid(format!("bad extra host '{h}'")))?;
@@ -330,6 +335,133 @@ fn restart_json(r: &RestartPolicy) -> Value {
     json!({ "Name": name, "MaximumRetryCount": max })
 }
 
+/// Applies `NetworkingConfig.EndpointsConfig`: the entry for the primary
+/// sandbox network sets the address and aliases, every other entry becomes
+/// an extra `NetworkAttach`. Ignored unless the mode is a user-defined network.
+fn apply_endpoints(spec: &mut ContainerSpec, cfg: Option<&Value>) -> Result<()> {
+    let NetworkMode::Sandbox(primary) = spec.network.clone() else { return Ok(()) };
+    let Some(eps) = cfg.and_then(|c| c.get("EndpointsConfig")).and_then(|e| e.as_object()) else { return Ok(()) };
+    for (name, ep) in eps {
+        let ip = ep.get("IPAMConfig").and_then(|i| str_of(i, "IPv4Address"));
+        let aliases = strings(ep.get("Aliases")).unwrap_or_default();
+        if *name == primary {
+            spec.ip = ip;
+            spec.aliases = aliases;
+        } else {
+            spec.networks.push(NetworkAttach { name: name.clone(), ip, aliases });
+        }
+    }
+    Ok(())
+}
+
+/// The body of `POST /networks/create` as a `NetworkConfig`.
+pub fn network_from_create(body: &Value) -> Result<NetworkConfig> {
+    let name = str_of(body, "Name").ok_or_else(|| Error::Invalid("network Name is required".into()))?;
+    if matches!(str_of(body, "Driver").as_deref(), Some(d) if d != "bridge") {
+        return Err(Error::Unsupported("only the bridge network driver is supported".into()));
+    }
+    let subnet = body
+        .pointer("/IPAM/Config/0/Subnet")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(parse_sandbox_subnet)
+        .transpose()?;
+    Ok(NetworkConfig {
+        name,
+        subnet,
+        internal: body.get("Internal").and_then(|v| v.as_bool()).unwrap_or(false),
+        labels: labels_of(body.get("Labels")),
+        ..Default::default()
+    })
+}
+
+/// The body of `POST /networks/{id}/connect` as a `NetworkConnect`.
+pub fn network_connect(network: &str, body: &Value) -> Result<NetworkConnect> {
+    let container = str_of(body, "Container").ok_or_else(|| Error::Invalid("Container is required".into()))?;
+    let ep = body.get("EndpointConfig").unwrap_or(&Value::Null);
+    Ok(NetworkConnect {
+        network: network.to_string(),
+        container,
+        aliases: strings(ep.get("Aliases")).unwrap_or_default(),
+        ip: ep.get("IPAMConfig").and_then(|i| str_of(i, "IPv4Address")),
+    })
+}
+
+/// The bridge address for a member address (`10.n.x.y` is `10.n.0.1`).
+fn gateway_of(ip: &str) -> String {
+    match ip.split('.').collect::<Vec<_>>()[..] {
+        [a, b, _, _] => format!("{a}.{b}.0.1"),
+        _ => String::new(),
+    }
+}
+
+/// `NetworkSettings.Networks` plus the top-level address and gateway of the
+/// primary network, from the spec (the engine assigns addresses at create).
+fn network_settings(s: &ContainerSpec, ports: Map<String, Value>) -> Value {
+    let mut nets = Map::new();
+    let mut primary = (String::new(), String::new());
+    let extra = s.networks.iter().map(|n| (n.name.clone(), n.ip.clone(), n.aliases.clone()));
+    let first = match &s.network {
+        NetworkMode::Sandbox(n) => Some((n.clone(), s.ip.clone(), s.aliases.clone())),
+        _ => None,
+    };
+    for (i, (name, ip, aliases)) in first.into_iter().chain(extra).enumerate() {
+        let ip = ip.unwrap_or_default();
+        let gw = gateway_of(&ip);
+        if i == 0 {
+            primary = (ip.clone(), gw.clone());
+        }
+        nets.insert(
+            name.clone(),
+            json!({
+                "NetworkID": name, "EndpointID": "", "Gateway": gw, "IPAddress": ip, "IPPrefixLen": 16,
+                "IPv6Gateway": "", "GlobalIPv6Address": "", "GlobalIPv6PrefixLen": 0, "MacAddress": "",
+                "Aliases": aliases, "IPAMConfig": null, "Links": null, "DriverOpts": null,
+            }),
+        );
+    }
+    json!({
+        "Ports": ports,
+        "Networks": nets,
+        "IPAddress": primary.0,
+        "Gateway": primary.1,
+        "IPPrefixLen": if primary.0.is_empty() { 0 } else { 16 },
+    })
+}
+
+/// A network for `GET /networks` and `GET /networks/{id}`; the id is the name.
+pub fn network(n: &NetworkInfo) -> Value {
+    let ipam: Vec<Value> = if n.subnet.is_empty() { vec![] } else { vec![json!({ "Subnet": n.subnet, "Gateway": n.gateway })] };
+    let containers: Map<String, Value> = n
+        .containers
+        .iter()
+        .map(|m| {
+            let ip = m.ip.as_deref().map(|ip| format!("{ip}/16")).unwrap_or_default();
+            (m.id.clone(), json!({ "Name": m.name, "EndpointID": "", "MacAddress": "", "IPv4Address": ip, "IPv6Address": "" }))
+        })
+        .collect();
+    json!({
+        "Name": n.name, "Id": n.name, "Created": ZERO_TIME, "Scope": "local", "Driver": "bridge",
+        "EnableIPv6": false, "Internal": n.internal, "Attachable": true, "Ingress": false,
+        "IPAM": { "Driver": "default", "Config": ipam }, "Containers": containers, "Options": {}, "Labels": n.labels,
+    })
+}
+
+/// The built-in `bridge`, `host` and `none` networks.
+pub fn builtin_network(name: &str) -> Value {
+    let driver = if name == "none" { "null" } else { name };
+    json!({
+        "Name": name, "Id": name, "Created": ZERO_TIME, "Scope": "local", "Driver": driver,
+        "EnableIPv6": false, "Internal": false, "Attachable": false, "Ingress": false,
+        "IPAM": { "Driver": "default", "Config": [] }, "Containers": {}, "Options": {}, "Labels": {},
+    })
+}
+
+/// True for the networks Docker always has.
+pub fn is_builtin_network(name: &str) -> bool {
+    matches!(name, "bridge" | "host" | "none")
+}
+
 /// `GET /containers/{id}/json`.
 pub fn container_inspect(c: &ContainerInfo) -> Value {
     let s = &c.spec;
@@ -404,13 +536,12 @@ pub fn container_inspect(c: &ContainerInfo) -> Value {
             "ShmSize": s.shm_size.unwrap_or(64 << 20),
             "GroupAdd": s.group_add,
             "SecurityOpt": s.security_opt,
+            "Dns": s.dns,
+            "DnsSearch": s.dns_search,
+            "DnsOptions": s.dns_options,
         },
         "Mounts": mounts_json(s),
-        "NetworkSettings": {
-            "Ports": bindings,
-            "Networks": {},
-            "IPAddress": "",
-        },
+        "NetworkSettings": network_settings(s, bindings),
     })
 }
 
@@ -786,6 +917,82 @@ mod tests {
         assert_eq!(status_for(&Error::Invalid("x".into())), 400);
         assert_eq!(status_for(&Error::Unsupported("x".into())), 501);
         assert_eq!(status_for(&Error::Runtime("x".into())), 500);
+    }
+
+    #[test]
+    fn create_user_network() {
+        let body = json!({
+            "Image": "alpine",
+            "HostConfig": { "NetworkMode": "front", "Dns": ["1.1.1.1"], "DnsSearch": ["lan"], "DnsOptions": ["ndots:2"] },
+            "NetworkingConfig": { "EndpointsConfig": {
+                "front": { "Aliases": ["web"], "IPAMConfig": { "IPv4Address": "10.5.0.9" } },
+                "back": { "Aliases": ["api"] }
+            } }
+        });
+        let s = spec_from_create(&body, None, None).unwrap();
+        assert_eq!(s.network, NetworkMode::Sandbox("front".into()));
+        assert_eq!((s.dns, s.dns_search, s.dns_options), (vec!["1.1.1.1".into()], vec!["lan".into()], vec!["ndots:2".into()]));
+        assert_eq!(s.ip.as_deref(), Some("10.5.0.9"));
+        assert_eq!(s.aliases, vec!["web"]);
+        assert_eq!(s.networks, vec![NetworkAttach { name: "back".into(), ip: None, aliases: vec!["api".into()] }]);
+        for m in ["", "default", "bridge"] {
+            let b = json!({ "Image": "a", "HostConfig": { "NetworkMode": m } });
+            assert_eq!(spec_from_create(&b, None, None).unwrap().network, NetworkMode::Private);
+        }
+    }
+
+    #[test]
+    fn inspect_network_settings() {
+        let s = ContainerSpec {
+            network: NetworkMode::Sandbox("front".into()),
+            ip: Some("10.5.0.9".into()),
+            aliases: vec!["web".into()],
+            networks: vec![NetworkAttach { name: "back".into(), ip: Some("10.6.0.2".into()), aliases: vec![] }],
+            ..Default::default()
+        };
+        let v = network_settings(&s, Map::new());
+        assert_eq!(v["IPAddress"], "10.5.0.9");
+        assert_eq!(v["Gateway"], "10.5.0.1");
+        assert_eq!(v["Networks"]["front"]["IPPrefixLen"], 16);
+        assert_eq!(v["Networks"]["front"]["Aliases"][0], "web");
+        assert_eq!(v["Networks"]["back"]["Gateway"], "10.6.0.1");
+        let bridge = network_settings(&ContainerSpec::default(), Map::new());
+        assert_eq!(bridge["IPAddress"], "");
+    }
+
+    #[test]
+    fn network_bodies() {
+        let c = network_from_create(&json!({
+            "Name": "n", "Driver": "bridge", "Internal": true, "Labels": {"a": "b"},
+            "IPAM": { "Config": [{ "Subnet": "10.7.0.0/16" }] }
+        }))
+        .unwrap();
+        assert_eq!((c.name.as_str(), c.subnet, c.internal), ("n", Some(7), true));
+        assert_eq!(c.labels["a"], "b");
+        assert!(network_from_create(&json!({ "Name": "n", "Driver": "overlay" })).is_err());
+        assert!(network_from_create(&json!({ "Name": "n", "IPAM": { "Config": [{ "Subnet": "192.168.0.0/24" }] } })).is_err());
+        assert!(network_from_create(&json!({})).is_err());
+        let k = network_connect("n", &json!({ "Container": "c", "EndpointConfig": { "Aliases": ["x"], "IPAMConfig": { "IPv4Address": "10.7.0.4" } } })).unwrap();
+        assert_eq!((k.network.as_str(), k.container.as_str(), k.aliases, k.ip.as_deref()), ("n", "c", vec!["x".to_string()], Some("10.7.0.4")));
+        assert!(network_connect("n", &json!({})).is_err());
+    }
+
+    #[test]
+    fn network_json_shape() {
+        let n = NetworkInfo {
+            name: "n".into(),
+            subnet: "10.7.0.0/16".into(),
+            gateway: "10.7.0.1".into(),
+            internal: true,
+            containers: vec![NetworkMember { id: "abc".into(), name: "web".into(), ip: Some("10.7.0.2".into()), ..Default::default() }],
+            ..Default::default()
+        };
+        let v = network(&n);
+        assert_eq!(v["Id"], "n");
+        assert_eq!(v["Internal"], true);
+        assert_eq!(v["IPAM"]["Config"][0]["Gateway"], "10.7.0.1");
+        assert_eq!(v["Containers"]["abc"]["IPv4Address"], "10.7.0.2/16");
+        assert_eq!(builtin_network("none")["Driver"], "null");
     }
 
     #[test]

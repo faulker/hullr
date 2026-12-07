@@ -87,6 +87,17 @@ pub struct ContainerSpec {
     /// (the container name always resolves). Compose sets the service name.
     #[serde(default)]
     pub aliases: Vec<String>,
+    /// Upstream DNS servers (`--dns`, compose `dns:`). On a sandbox network
+    /// the embedded resolver forwards this container's queries to them;
+    /// otherwise they become its resolv.conf nameservers.
+    #[serde(default)]
+    pub dns: Vec<String>,
+    /// resolv.conf `search` domains (`--dns-search`, compose `dns_search:`).
+    #[serde(default)]
+    pub dns_search: Vec<String>,
+    /// resolv.conf `options` (`--dns-option`, compose `dns_opt:`).
+    #[serde(default)]
+    pub dns_options: Vec<String>,
 }
 
 /// One extra sandbox network a container is attached to.
@@ -96,6 +107,9 @@ pub struct NetworkAttach {
     /// Address on that network; assigned by the engine when unset.
     #[serde(default)]
     pub ip: Option<String>,
+    /// Names peers resolve to this container on this network only.
+    #[serde(default)]
+    pub aliases: Vec<String>,
 }
 
 impl ContainerSpec {
@@ -106,6 +120,18 @@ impl ContainerSpec {
         for n in &self.networks {
             if !out.iter().any(|(x, _)| *x == n.name) {
                 out.push((n.name.clone(), n.ip.clone()));
+            }
+        }
+        out
+    }
+
+    /// Aliases peers on `net` resolve: the container-wide ones, then the
+    /// ones set for that network only.
+    pub fn aliases_on(&self, net: &str) -> Vec<String> {
+        let mut out = self.aliases.clone();
+        for a in self.networks.iter().filter(|n| n.name == net).flat_map(|n| &n.aliases) {
+            if !out.contains(a) {
+                out.push(a.clone());
             }
         }
         out
@@ -130,6 +156,26 @@ pub fn sandbox_ip(subnet: u8, key: &str, attempt: u32) -> String {
     let slots = 256 * 254 - 1;
     let n = (h % slots + attempt) % slots + 1;
     format!("10.{subnet}.{}.{}", n / 254, n % 254 + 1)
+}
+
+/// The second octet `n` of a sandbox subnet written as `10.<n>.0.0/16`.
+pub fn parse_sandbox_subnet(s: &str) -> crate::Result<u8> {
+    let bad = || crate::Error::Invalid(format!("subnet '{s}': only 10.<n>.0.0/16 is supported (n from 1 to 254)"));
+    let (addr, prefix) = s.split_once('/').unwrap_or((s, "16"));
+    if prefix != SANDBOX_PREFIX.to_string() {
+        return Err(bad());
+    }
+    let parts: Vec<&str> = addr.split('.').collect();
+    match parts[..] {
+        ["10", n, "0", "0"] => n.parse::<u8>().ok().filter(|n| (1..=254).contains(n)).ok_or_else(bad),
+        _ => Err(bad()),
+    }
+}
+
+/// Address of the sandbox bridge (gateway and embedded DNS server) on
+/// `10.<subnet>.0.0/16`. [`sandbox_ip`] never hands it out.
+pub fn sandbox_gateway(subnet: u8) -> String {
+    format!("10.{subnet}.0.1")
 }
 
 /// A host device node bound into the container's /dev.
@@ -541,7 +587,36 @@ pub struct NetworkInfo {
     pub subnet: String,
     /// Its bridge is up (it is started again on the next container start).
     pub running: bool,
+    /// The members (the leases: container, address, names).
     pub containers: Vec<NetworkMember>,
+    /// Bridge address, which is also the embedded DNS server (`10.<n>.0.1`).
+    #[serde(default)]
+    pub gateway: String,
+    /// The embedded DNS server is up.
+    #[serde(default)]
+    pub dns: bool,
+    /// No outbound traffic and no upstream DNS forwarding.
+    #[serde(default)]
+    pub internal: bool,
+    /// Made by `network create` or a compose file's network settings
+    /// (rather than only named by containers).
+    #[serde(default)]
+    pub configured: bool,
+    /// Upstream DNS servers in effect (network setting, else the global
+    /// default; empty means the host's resolvers).
+    #[serde(default)]
+    pub upstreams: Vec<String>,
+    /// resolv.conf search domains in effect for members.
+    #[serde(default)]
+    pub search: Vec<String>,
+    #[serde(default)]
+    pub labels: BTreeMap<String, String>,
+    /// Every name the embedded DNS answers on this network.
+    #[serde(default)]
+    pub records: Vec<DnsRecord>,
+    /// Query counters of the embedded DNS server, when it has reported any.
+    #[serde(default)]
+    pub stats: Option<DnsStats>,
 }
 
 /// A container attached to a network.
@@ -551,6 +626,130 @@ pub struct NetworkMember {
     pub name: String,
     pub ip: Option<String>,
     pub running: bool,
+    #[serde(default)]
+    pub hostname: String,
+    /// Extra names on this network (compose service name, `--network-alias`).
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    /// Its own upstream DNS servers (`--dns`), overriding the network's.
+    #[serde(default)]
+    pub dns: Vec<String>,
+}
+
+/// One name the embedded DNS server answers.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DnsRecord {
+    pub name: String,
+    pub ip: String,
+    /// Name of the container it points at.
+    pub container: String,
+    pub kind: DnsRecordKind,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DnsRecordKind {
+    /// The container's own name.
+    #[default]
+    Name,
+    /// An alias (compose service name, `--network-alias`).
+    Alias,
+    /// A container sharing a member's network namespace.
+    Joined,
+}
+
+impl DnsRecordKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DnsRecordKind::Name => "name",
+            DnsRecordKind::Alias => "alias",
+            DnsRecordKind::Joined => "joined",
+        }
+    }
+}
+
+/// Query counters of one embedded DNS server.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DnsStats {
+    /// Answered from the network's own names.
+    pub answered: u64,
+    /// Relayed to an upstream server.
+    pub forwarded: u64,
+    /// Refused or never answered upstream.
+    pub failed: u64,
+}
+
+/// Settings of one network (`network create`, compose `networks:`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkConfig {
+    pub name: String,
+    /// Second octet of `10.<n>.0.0/16`; picked automatically when unset.
+    #[serde(default)]
+    pub subnet: Option<u8>,
+    /// No outbound traffic and no upstream DNS forwarding.
+    #[serde(default)]
+    pub internal: bool,
+    /// Upstream DNS servers for this network (else the global default).
+    #[serde(default)]
+    pub dns_upstreams: Vec<String>,
+    /// resolv.conf search domains for members (else the global default).
+    #[serde(default)]
+    pub dns_search: Vec<String>,
+    #[serde(default)]
+    pub labels: BTreeMap<String, String>,
+}
+
+/// Settings every network starts from (`network defaults`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkDefaults {
+    /// Upstream DNS servers; empty means the host's resolvers.
+    #[serde(default)]
+    pub dns_upstreams: Vec<String>,
+    /// resolv.conf search domains; empty means the host's.
+    #[serde(default)]
+    pub dns_search: Vec<String>,
+    /// resolv.conf options; empty means the host's.
+    #[serde(default)]
+    pub dns_options: Vec<String>,
+    /// Resolve peers through the embedded DNS server. Off: peers are
+    /// written into every member's /etc/hosts instead.
+    #[serde(default = "yes")]
+    pub embedded_dns: bool,
+    /// Second octet of the first automatically picked subnet.
+    #[serde(default = "first_subnet")]
+    pub subnet_start: u8,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn first_subnet() -> u8 {
+    SANDBOX_SUBNET_FIRST
+}
+
+impl Default for NetworkDefaults {
+    fn default() -> Self {
+        Self {
+            dns_upstreams: vec![],
+            dns_search: vec![],
+            dns_options: vec![],
+            embedded_dns: true,
+            subnet_start: SANDBOX_SUBNET_FIRST,
+        }
+    }
+}
+
+/// `network connect`: attach a container to a network.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkConnect {
+    pub network: String,
+    /// Container id or name.
+    pub container: String,
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    #[serde(default)]
+    pub ip: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -720,8 +919,8 @@ mod tests {
         use super::*;
         let mut s = ContainerSpec { network: NetworkMode::Sandbox("a".into()), ip: Some("10.89.0.5".into()), ..Default::default() };
         s.networks = vec![
-            NetworkAttach { name: "b".into(), ip: None },
-            NetworkAttach { name: "a".into(), ip: None },
+            NetworkAttach { name: "b".into(), ..Default::default() },
+            NetworkAttach { name: "a".into(), ..Default::default() },
         ];
         assert_eq!(s.sandbox_networks(), vec![("a".into(), Some("10.89.0.5".into())), ("b".into(), None)]);
         s.network = NetworkMode::Private;
@@ -799,5 +998,36 @@ mod tests {
         assert_eq!(human_bytes(512), "512B");
         assert_eq!(human_bytes(12_300_000), "12.3MB");
         assert_eq!(human_duration(300), "5 minutes");
+    }
+
+    #[test]
+    fn sandbox_subnet_parsing_and_gateway() {
+        assert_eq!(parse_sandbox_subnet("10.120.0.0/16").unwrap(), 120);
+        assert_eq!(parse_sandbox_subnet("10.7.0.0").unwrap(), 7);
+        for bad in ["10.0.0.0/16", "10.255.0.0/16", "10.1.2.0/16", "192.168.0.0/16", "10.5.0.0/24", "x"] {
+            assert!(parse_sandbox_subnet(bad).is_err(), "{bad}");
+        }
+        assert_eq!(sandbox_gateway(89), "10.89.0.1");
+        for i in 0..2000 {
+            assert_ne!(sandbox_ip(89, &format!("k{i}"), 0), sandbox_gateway(89));
+        }
+    }
+
+    #[test]
+    fn aliases_on_merges_container_and_network_ones() {
+        let mut s = ContainerSpec { aliases: vec!["web".into()], ..Default::default() };
+        s.networks = vec![NetworkAttach { name: "b".into(), ip: None, aliases: vec!["api".into(), "web".into()] }];
+        assert_eq!(s.aliases_on("b"), ["web", "api"]);
+        assert_eq!(s.aliases_on("a"), ["web"]);
+    }
+
+    #[test]
+    fn network_defaults_fill_missing_keys() {
+        let d: NetworkDefaults = serde_json::from_str(r#"{"dns_upstreams":["1.1.1.1"]}"#).unwrap();
+        assert!(d.embedded_dns);
+        assert_eq!(d.subnet_start, SANDBOX_SUBNET_FIRST);
+        assert_eq!(DnsRecordKind::Joined.as_str(), "joined");
+        let r: DnsRecord = serde_json::from_str(r#"{"name":"a","ip":"10.89.0.2","container":"c","kind":"alias"}"#).unwrap();
+        assert_eq!(r.kind, DnsRecordKind::Alias);
     }
 }

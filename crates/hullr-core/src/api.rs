@@ -137,6 +137,36 @@ pub trait Api: Send + Sync {
     async fn inspect_network(&self, _name: &str) -> Result<NetworkInfo> {
         Err(crate::Error::Unsupported("networks".into()))
     }
+    /// Create (or update the settings of) a network and start its bridge
+    /// and DNS server.
+    async fn create_network(&self, _cfg: NetworkConfig) -> Result<NetworkInfo> {
+        Err(crate::Error::Unsupported("network create".into()))
+    }
+    /// Remove a network: its settings and bridge. Refuses while containers
+    /// are attached unless `force`.
+    async fn remove_network(&self, _name: &str, _force: bool) -> Result<()> {
+        Err(crate::Error::Unsupported("network rm".into()))
+    }
+    /// Remove every network no container is attached to; returns names.
+    async fn prune_networks(&self) -> Result<Vec<String>> {
+        Err(crate::Error::Unsupported("network prune".into()))
+    }
+    /// Attach a container to a network (applied at its next start).
+    async fn connect_network(&self, _req: NetworkConnect) -> Result<()> {
+        Err(crate::Error::Unsupported("network connect".into()))
+    }
+    /// Detach a container from a network (applied at its next start).
+    async fn disconnect_network(&self, _network: &str, _container: &str) -> Result<()> {
+        Err(crate::Error::Unsupported("network disconnect".into()))
+    }
+    /// Settings every network starts from.
+    async fn network_defaults(&self) -> Result<NetworkDefaults> {
+        Err(crate::Error::Unsupported("network defaults".into()))
+    }
+    /// Replace the network defaults; returns what was stored.
+    async fn set_network_defaults(&self, _d: NetworkDefaults) -> Result<NetworkDefaults> {
+        Err(crate::Error::Unsupported("network defaults".into()))
+    }
 
     // ---- compose ----
     async fn compose_up(&self, opts: ComposeOptions, progress: ProgressFn) -> Result<ComposeStatus>;

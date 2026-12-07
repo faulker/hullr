@@ -14,7 +14,9 @@
 //!   images/               owned by hullr-image
 //!   containers/<id>/      owned by hullr-runtime (rootfs, state, logs, shim socket)
 //!   volumes/<name>/data   named volumes
-//!   sandboxes/<name>/     shared network sandboxes
+//!   sandboxes/<name>/     shared network sandboxes (bridge holder, DNS table)
+//!   networks/<name>.json  network settings (`network create`, compose)
+//!   network.json          network defaults
 //!   build/                builder scratch + cache index
 //!   build-cache/          RUN --mount=type=cache directories
 //!   engine/               engine metadata (container records)
@@ -78,6 +80,14 @@ impl Paths {
     }
     pub fn sandboxes(&self) -> PathBuf {
         self.root.join("sandboxes")
+    }
+    /// Settings of networks made by `network create` or compose.
+    pub fn networks(&self) -> PathBuf {
+        self.root.join("networks")
+    }
+    /// The network defaults file.
+    pub fn network_defaults(&self) -> PathBuf {
+        self.root.join("network.json")
     }
     pub fn build(&self) -> PathBuf {
         self.root.join("build")

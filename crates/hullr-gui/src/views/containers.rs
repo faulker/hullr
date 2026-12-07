@@ -168,6 +168,11 @@ fn overview(ui: &mut Ui, st: &mut AppState, c: &ContainerInfo) {
             row(ui, "Platform", format!("{} ({native})", c.platform));
             row(ui, "Restart", format!("{:?}", c.spec.restart));
             row(ui, "Network", format!("{:?}", c.spec.network));
+            for (k, v) in [("Aliases", &c.spec.aliases), ("DNS servers", &c.spec.dns), ("DNS search", &c.spec.dns_search), ("DNS options", &c.spec.dns_options)] {
+                if !v.is_empty() {
+                    row(ui, k, v.join(", "));
+                }
+            }
             if let Some(w) = &c.spec.working_dir {
                 row(ui, "Workdir", w.clone());
             }

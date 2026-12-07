@@ -44,14 +44,30 @@ pub struct VolumeDef {
     pub name: Option<String>,
 }
 
-/// A top-level network: same shape as a volume (`external`, `name`).
-pub type NetworkDef = VolumeDef;
+/// A top-level network: `external` / `name` as for volumes, plus the
+/// settings hullr supports on its own networks.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NetworkDef {
+    pub external: bool,
+    /// Explicit `name:`; otherwise `<project>_<key>`.
+    pub name: Option<String>,
+    /// Second octet of `ipam.config[0].subnet` (`10.N.0.0/16`).
+    pub subnet: Option<u8>,
+    pub internal: bool,
+    pub labels: BTreeMap<String, String>,
+    /// `x-hullr-dns.upstreams`.
+    pub dns_upstreams: Vec<String>,
+    /// `x-hullr-dns.search`.
+    pub dns_search: Vec<String>,
+}
 
 /// A network a service joins (`networks:` entry), by top-level key.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ServiceNetwork {
     pub key: String,
     pub aliases: Vec<String>,
+    /// `ipv4_address:` on this network.
+    pub ipv4_address: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -147,6 +163,10 @@ pub struct Service {
     pub group_add: Vec<String>,
     /// Docker security options, validated by [`hullr_core::SecurityOpts`].
     pub security_opt: Vec<String>,
+    pub dns: Vec<String>,
+    pub dns_search: Vec<String>,
+    /// `dns_opt:` resolver options.
+    pub dns_opt: Vec<String>,
 }
 
 const DEFAULT_FILES: &[&str] = &["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
@@ -320,7 +340,7 @@ fn load_full(opts: &ComposeOptions, process: &BTreeMap<String, String>) -> Resul
     );
 
     let volumes = external_defs(root.get("volumes"));
-    let networks = external_defs(root.get("networks"));
+    let networks = network_defs(root.get("networks"), &mut warnings)?;
 
     let secrets = resolve::resolve_secrets(&dir, &env, root.get("secrets"))?;
 
@@ -408,6 +428,94 @@ fn external_defs(v: Option<&Value>) -> IndexMap<String, VolumeDef> {
         out.insert(key, def);
     }
     out
+}
+
+/// Top-level `networks:` entries: external/name plus `ipam` subnet,
+/// `internal`, `labels` and `x-hullr-dns`. Unsupported keys warn.
+fn network_defs(v: Option<&Value>, warnings: &mut Vec<String>) -> Result<IndexMap<String, NetworkDef>> {
+    let mut out = IndexMap::new();
+    let Some(Value::Mapping(vm)) = v else { return Ok(out) };
+    let base = external_defs(v);
+    for (k, v) in vm {
+        let Some(key) = resolve::scalar(k) else { continue };
+        let b = base.get(&key).cloned().unwrap_or_default();
+        let mut def = NetworkDef { external: b.external, name: b.name, ..Default::default() };
+        let bad = |msg: String| Error::Invalid(format!("network '{key}': {msg}"));
+        if let Value::Mapping(m) = v {
+            for (ok, ov) in m {
+                match ok.as_str().unwrap_or("?") {
+                    "external" | "name" | "attachable" => {}
+                    "driver" => {
+                        if let Some(d) = resolve::scalar(ov).filter(|d| d != "bridge") {
+                            warnings.push(format!("network '{key}': driver '{d}' ignored (hullr networks are bridges)"));
+                        }
+                    }
+                    "internal" => {
+                        def.internal = matches!(ov, Value::Bool(true)) || ov.as_str() == Some("true");
+                    }
+                    "labels" => {
+                        def.labels = resolve::kv_pairs("", "labels", ov)
+                            .map_err(|e| bad(e.to_string()))?
+                            .into_iter()
+                            .map(|(k, v)| (k, v.unwrap_or_default()))
+                            .collect();
+                    }
+                    "ipam" => {
+                        let Value::Mapping(ipam) = ov else { return Err(bad("'ipam' must be a mapping".into())) };
+                        for ik in ipam.keys() {
+                            match ik.as_str().unwrap_or("?") {
+                                "config" => {}
+                                "driver" if ipam.get("driver").and_then(resolve::scalar).as_deref() == Some("default") => {}
+                                other => warnings.push(format!("network '{key}': ipam option '{other}' ignored")),
+                            }
+                        }
+                        let cfg = match ipam.get("config") {
+                            Some(Value::Sequence(c)) => c.as_slice(),
+                            None | Some(Value::Null) => &[],
+                            Some(_) => return Err(bad("'ipam.config' must be a list".into())),
+                        };
+                        if cfg.len() > 1 {
+                            warnings.push(format!("network '{key}': only the first ipam.config entry is used"));
+                        }
+                        if let Some(Value::Mapping(c)) = cfg.first() {
+                            for ck in c.keys() {
+                                match ck.as_str().unwrap_or("?") {
+                                    "subnet" => {}
+                                    other => warnings.push(format!("network '{key}': ipam option '{other}' ignored")),
+                                }
+                            }
+                            if let Some(s) = c.get("subnet").and_then(resolve::scalar) {
+                                def.subnet = Some(
+                                    hullr_core::parse_sandbox_subnet(&s).map_err(|e| bad(format!("ipam subnet '{s}': {e}")))?,
+                                );
+                            }
+                        }
+                    }
+                    "x-hullr-dns" => {
+                        let Value::Mapping(d) = ov else { return Err(bad("'x-hullr-dns' must be a mapping".into())) };
+                        let list = |name: &str| -> Result<Vec<String>> {
+                            match d.get(name).filter(|v| !v.is_null()) {
+                                None => Ok(vec![]),
+                                Some(v) => resolve::string_list("", name, v).map_err(|e| bad(e.to_string())),
+                            }
+                        };
+                        def.dns_upstreams = list("upstreams")?;
+                        def.dns_search = list("search")?;
+                        for dk in d.keys() {
+                            match dk.as_str().unwrap_or("?") {
+                                "upstreams" | "search" => {}
+                                other => warnings.push(format!("network '{key}': x-hullr-dns option '{other}' ignored")),
+                            }
+                        }
+                    }
+                    k if k.starts_with("x-") => {}
+                    other => warnings.push(format!("network '{key}': option '{other}' ignored")),
+                }
+            }
+        }
+        out.insert(key, def);
+    }
+    Ok(out)
 }
 
 fn interpolate_value(v: &mut Value, lookup: &dyn Fn(&str) -> Option<String>) -> Result<()> {
@@ -605,15 +713,28 @@ impl Project {
             .get(service)
             .ok_or_else(|| Error::NotFound(format!("no such service '{service}'")))?;
         let mut aliases = vec![service.to_string()];
-        for a in svc.networks.iter().flat_map(|n| &n.aliases) {
-            if !aliases.contains(a) {
-                aliases.push(a.clone());
+        // The first listed network is the primary: its aliases are
+        // container-wide, the rest stay on their own network.
+        let mut ip = None;
+        let mut networks = vec![];
+        if svc.network_mode.is_none() {
+            if let Some((first, rest)) = svc.networks.split_first() {
+                for a in &first.aliases {
+                    if !aliases.contains(a) {
+                        aliases.push(a.clone());
+                    }
+                }
+                ip = first.ipv4_address.clone();
+                networks = rest
+                    .iter()
+                    .map(|n| hullr_core::NetworkAttach {
+                        name: self.network_name(&n.key),
+                        ip: n.ipv4_address.clone(),
+                        aliases: n.aliases.clone(),
+                    })
+                    .collect();
             }
         }
-        let networks = match self.service_networks(service).split_first() {
-            Some((_, rest)) => rest.iter().map(|n| hullr_core::NetworkAttach { name: n.clone(), ip: None }).collect(),
-            None => vec![],
-        };
 
         let mut lbl = svc.labels.clone();
         lbl.insert(labels::PROJECT.into(), self.name.clone());
@@ -633,8 +754,12 @@ impl Project {
             ports: svc.ports.clone(),
             mounts: svc.volumes.clone(),
             network: self.network_mode(service),
+            ip,
             networks,
             aliases,
+            dns: svc.dns.clone(),
+            dns_search: svc.dns_search.clone(),
+            dns_options: svc.dns_opt.clone(),
             extra_hosts: svc.extra_hosts.clone(),
             labels: lbl,
             tty: svc.tty,
@@ -712,7 +837,14 @@ impl Project {
             let nets: Vec<serde_json::Value> = s
                 .networks
                 .iter()
-                .map(|n| serde_json::json!({"name": self.network_name(&n.key), "aliases": n.aliases}))
+                .map(|n| {
+                    let mut v = serde_json::json!({"name": self.network_name(&n.key), "aliases": n.aliases});
+                    // Only when set, so hashes of existing containers stay valid.
+                    if let Some(ip) = &n.ipv4_address {
+                        v["ipv4_address"] = ip.as_str().into();
+                    }
+                    v
+                })
                 .collect();
             canon["networks"] = nets.into();
         }
@@ -724,6 +856,15 @@ impl Project {
         }
         if !s.security_opt.is_empty() {
             canon["security_opt"] = serde_json::json!(s.security_opt);
+        }
+        if !s.dns.is_empty() {
+            canon["dns"] = serde_json::json!(s.dns);
+        }
+        if !s.dns_search.is_empty() {
+            canon["dns_search"] = serde_json::json!(s.dns_search);
+        }
+        if !s.dns_opt.is_empty() {
+            canon["dns_opt"] = serde_json::json!(s.dns_opt);
         }
         let digest = Sha256::digest(canon.to_string().as_bytes());
         hex::encode(digest)[..16].to_string()
@@ -744,8 +885,8 @@ impl Project {
     pub fn network_name(&self, key: &str) -> String {
         let def = self.networks.get(key);
         match def {
-            Some(VolumeDef { name: Some(n), .. }) => n.clone(),
-            Some(VolumeDef { external: true, .. }) => key.to_string(),
+            Some(NetworkDef { name: Some(n), .. }) => n.clone(),
+            Some(NetworkDef { external: true, .. }) => key.to_string(),
             _ if key == "default" => self.name.clone(),
             _ => format!("{}_{key}", self.name),
         }
@@ -762,6 +903,31 @@ impl Project {
             return vec![self.network_name("default")];
         }
         svc.networks.iter().map(|n| self.network_name(&n.key)).collect()
+    }
+
+    /// Settings of the project's own (non-external) networks that set any
+    /// (`ipam` subnet, `internal`, `labels`, `x-hullr-dns`), by network
+    /// name. `up` stores them before starting the networks.
+    pub fn network_configs(&self) -> Vec<hullr_core::NetworkConfig> {
+        self.networks
+            .iter()
+            .filter(|(_, d)| {
+                !d.external
+                    && (d.subnet.is_some()
+                        || d.internal
+                        || !d.labels.is_empty()
+                        || !d.dns_upstreams.is_empty()
+                        || !d.dns_search.is_empty())
+            })
+            .map(|(key, d)| hullr_core::NetworkConfig {
+                name: self.network_name(key),
+                subnet: d.subnet,
+                internal: d.internal,
+                dns_upstreams: d.dns_upstreams.clone(),
+                dns_search: d.dns_search.clone(),
+                labels: d.labels.clone(),
+            })
+            .collect()
     }
 
     /// Every sandbox the project's services use, with whether it is

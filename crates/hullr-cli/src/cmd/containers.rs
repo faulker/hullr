@@ -72,6 +72,54 @@ fn health_from_args(a: &RunArgs) -> Result<Option<HealthOverride>> {
     Ok((h != HealthOverride::default()).then_some(h))
 }
 
+/// One `--network` value; anything but the reserved words names a sandbox network.
+fn parse_network_mode(s: &str) -> Result<NetworkMode> {
+    Ok(match s {
+        "private" | "bridge" | "default" => NetworkMode::Private,
+        "host" => NetworkMode::Host,
+        "none" => NetworkMode::None,
+        _ if s.starts_with("container:") => NetworkMode::Container(s[10..].to_string()),
+        _ if s.starts_with("sandbox:") => NetworkMode::Sandbox(s[8..].to_string()),
+        "" => bail!("empty --network"),
+        _ => NetworkMode::Sandbox(s.to_string()),
+    })
+}
+
+/// The primary network (first `--network`) and the extra ones (the rest,
+/// which must be sandbox networks too).
+fn parse_networks(list: &[String]) -> Result<(NetworkMode, Vec<NetworkAttach>)> {
+    let Some((first, rest)) = list.split_first() else { return Ok((NetworkMode::Private, vec![])) };
+    let primary = parse_network_mode(first)?;
+    let mut extra = Vec::new();
+    for r in rest {
+        match parse_network_mode(r)? {
+            NetworkMode::Sandbox(name) if matches!(primary, NetworkMode::Sandbox(_)) => {
+                extra.push(NetworkAttach { name, ip: None, aliases: vec![] })
+            }
+            _ => bail!("--network '{r}': extra networks need the first one to be a named network, and be named networks themselves"),
+        }
+    }
+    Ok((primary, extra))
+}
+
+/// Reject `--ip`, `--network-alias` and `--dns*` values that cannot work.
+fn check_net_flags(a: &RunArgs, network: &NetworkMode) -> Result<()> {
+    let named = matches!(network, NetworkMode::Sandbox(_));
+    if a.ip.is_some() && !named {
+        bail!("--ip needs --network NAME (a named network)");
+    }
+    if !a.network_alias.is_empty() && !named {
+        bail!("--network-alias needs --network NAME (a named network)");
+    }
+    if let Some(ip) = &a.ip {
+        ip.parse::<std::net::Ipv4Addr>().map_err(|_| anyhow!("bad --ip '{ip}'"))?;
+    }
+    for d in &a.dns {
+        d.parse::<std::net::IpAddr>().map_err(|_| anyhow!("bad --dns '{d}' (want an IP address)"))?;
+    }
+    Ok(())
+}
+
 pub fn spec_from_args(a: &RunArgs) -> Result<ContainerSpec> {
     let cwd = std::env::current_dir()?;
     let mut env = Vec::new();
@@ -87,14 +135,8 @@ pub fn spec_from_args(a: &RunArgs) -> Result<ContainerSpec> {
     for t in &a.tmpfs {
         mounts.push(Mount { kind: MountKind::Tmpfs, source: String::new(), target: t.clone(), read_only: false });
     }
-    let network = match a.network.as_deref() {
-        None | Some("private") | Some("bridge") | Some("default") => NetworkMode::Private,
-        Some("host") => NetworkMode::Host,
-        Some("none") => NetworkMode::None,
-        Some(s) if s.starts_with("container:") => NetworkMode::Container(s[10..].to_string()),
-        Some(s) if s.starts_with("sandbox:") => NetworkMode::Sandbox(s[8..].to_string()),
-        Some(s) => bail!("unknown network '{s}' (use private, host, none or container:NAME)"),
-    };
+    let (network, networks) = parse_networks(&a.network)?;
+    check_net_flags(a, &network)?;
     let mut labels = std::collections::BTreeMap::new();
     for l in &a.label {
         let (k, v) = l.split_once('=').unwrap_or((l, ""));
@@ -143,9 +185,12 @@ pub fn spec_from_args(a: &RunArgs) -> Result<ContainerSpec> {
         shm_size: a.shm_size.as_deref().map(parse_memory).transpose()?,
         group_add: a.group_add.clone(),
         security_opt: vec![],
-        ip: None,
-        networks: vec![],
-        aliases: vec![],
+        ip: a.ip.clone(),
+        networks,
+        aliases: a.network_alias.clone(),
+        dns: a.dns.clone(),
+        dns_search: a.dns_search.clone(),
+        dns_options: a.dns_option.clone(),
     })
 }
 
@@ -553,6 +598,28 @@ mod tests {
         let s = spec_from_args(&a).unwrap();
         assert_eq!(s.network, NetworkMode::Host);
         assert!(s.tty && s.interactive && s.cmd.is_none());
+    }
+
+    #[test]
+    fn network_flags() {
+        let s = |args: &[&str]| spec_from_args(&parse(args));
+        let ok = s(&["--network", "back", "--network", "front", "--network-alias", "api", "--network-alias", "www", "--ip", "10.5.0.9",
+            "--dns", "1.1.1.1", "--dns", "9.9.9.9", "--dns-search", "lan", "--dns-option", "ndots:2", "x"]).unwrap();
+        assert_eq!(ok.network, NetworkMode::Sandbox("back".into()));
+        assert_eq!(ok.networks, vec![NetworkAttach { name: "front".into(), ip: None, aliases: vec![] }]);
+        assert_eq!((ok.aliases, ok.ip.as_deref()), (vec!["api".to_string(), "www".to_string()], Some("10.5.0.9")));
+        assert_eq!((ok.dns, ok.dns_search, ok.dns_options), (vec!["1.1.1.1".into(), "9.9.9.9".into()], vec!["lan".into()], vec!["ndots:2".into()]));
+        assert_eq!(s(&["--network", "sandbox:a", "x"]).unwrap().network, NetworkMode::Sandbox("a".into()));
+        assert_eq!(s(&["--net", "container:db", "x"]).unwrap().network, NetworkMode::Container("db".into()));
+        assert_eq!(s(&["--network", "bridge", "x"]).unwrap().network, NetworkMode::Private);
+        assert_eq!(s(&["x"]).unwrap().network, NetworkMode::Private);
+        // flags that need a named network, bad values, mixed network kinds
+        assert!(s(&["--ip", "10.5.0.9", "x"]).is_err());
+        assert!(s(&["--network-alias", "a", "--network", "host", "x"]).is_err());
+        assert!(s(&["--network", "n", "--ip", "nope", "x"]).is_err());
+        assert!(s(&["--dns", "not-an-ip", "x"]).is_err());
+        assert!(s(&["--network", "host", "--network", "n", "x"]).is_err());
+        assert!(s(&["--network", "n", "--network", "host", "x"]).is_err());
     }
 
     #[test]

@@ -82,3 +82,30 @@ fn update_flags_parse() {
     let cli = super::Cli::try_parse_from(["hullr", "update", "-y"]).unwrap();
     assert!(matches!(cli.command, super::Command::Update(super::UpdateArgs { check: false, yes: true })));
 }
+
+#[test]
+fn network_commands_parse() {
+    use clap::Parser;
+    let ok = |args: &[&str]| {
+        let mut v = vec!["hullr", "network"];
+        v.extend_from_slice(args);
+        super::Cli::try_parse_from(v)
+    };
+    for good in [
+        &["create", "-d", "bridge", "--subnet", "10.5.0.0/16", "--dns", "1.1.1.1", "--dns", "9.9.9.9", "--dns-search", "lan", "--internal", "--label", "a=1", "n"][..],
+        &["rm", "-f", "a", "b"],
+        &["remove", "a"],
+        &["prune", "-f"],
+        &["connect", "--alias", "x", "--alias", "y", "--ip", "10.5.0.4", "n", "c"],
+        &["disconnect", "-f", "n", "c"],
+        &["leases", "--format", "json", "n"],
+        &["dns", "--format", "json", "n"],
+        &["defaults"],
+        &["defaults", "--dns", "1.1.1.1", "--dns-search", "lan", "--dns-option", "ndots:2", "--embedded-dns", "false", "--subnet-start", "20", "--reset"],
+    ] {
+        assert!(ok(good).is_ok(), "{good:?}");
+    }
+    for bad in [&["create"][..], &["rm"], &["connect", "n"], &["disconnect", "n"], &["defaults", "--subnet-start", "0"], &["defaults", "--embedded-dns", "maybe"]] {
+        assert!(ok(bad).is_err(), "{bad:?}");
+    }
+}

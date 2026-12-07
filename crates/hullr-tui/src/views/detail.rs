@@ -394,6 +394,10 @@ pub fn network_lines(app: &App, c: &ContainerInfo) -> Vec<Line<'static>> {
         if !subnet.is_empty() {
             text.push_str(&format!("   subnet {subnet}"));
         }
+        let lease = app.networks.iter().find(|n| n.name == name).and_then(|n| n.containers.iter().find(|m| m.id == c.id));
+        if let Some(m) = lease.filter(|m| !m.aliases.is_empty()) {
+            text.push_str(&format!("   aliases {}", m.aliases.join(", ")));
+        }
         out.push(kv(&name, text));
     }
     out.push(Line::from(""));
@@ -416,6 +420,11 @@ pub fn network_lines(app: &App, c: &ContainerInfo) -> Vec<Line<'static>> {
     out.push(kv("Aliases", or_none(&s.aliases)));
     let hosts: Vec<String> = s.extra_hosts.iter().map(|(h, ip)| format!("{h}:{ip}")).collect();
     out.push(kv("Extra hosts", or_none(&hosts)));
+    out.push(Line::from(""));
+    out.push(section("DNS"));
+    out.push(kv("Servers", if s.dns.is_empty() { "network default".to_string() } else { s.dns.join(", ") }));
+    out.push(kv("Search", or_none(&s.dns_search)));
+    out.push(kv("Options", or_none(&s.dns_options)));
     if let Some(st) = &app.detail.stats {
         out.push(Line::from(""));
         out.push(section("Traffic"));

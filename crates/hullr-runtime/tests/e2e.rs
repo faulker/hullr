@@ -109,6 +109,11 @@ fn spec(e: &Env, id: &str, args: &[&str]) -> RunSpec {
         networks: vec![],
         no_new_privileges: false,
         unmask_paths: false,
+        embedded_dns: false,
+        dns: vec![],
+        dns_search: vec![],
+        dns_options: vec![],
+        internal: false,
     }
 }
 
@@ -380,7 +385,7 @@ async fn private_network_with_ports() {
 #[ignore]
 async fn sandbox_members_have_own_netns() {
     let e = env();
-    e.rt.ensure_sandbox("proj").unwrap();
+    e.rt.ensure_sandbox("proj", &Default::default()).unwrap();
     // Two members both listen on :9000; each has its own port space.
     for (id, ip) in [("srv1", "10.89.0.10"), ("srv2", "10.89.0.11")] {
         let mut s = spec(&e, id, &["sh", "-c", &format!("echo from-{id} | nc -l -p 9000")]);
@@ -416,10 +421,10 @@ async fn sandbox_members_have_own_netns() {
 async fn container_joins_several_sandboxes() {
     let e = env();
     // Each sandbox gets its own subnet so one container can sit on both.
-    let a = e.rt.ensure_sandbox("neta").unwrap();
-    let b = e.rt.ensure_sandbox("netb").unwrap();
+    let a = e.rt.ensure_sandbox("neta", &Default::default()).unwrap();
+    let b = e.rt.ensure_sandbox("netb", &Default::default()).unwrap();
     assert_ne!(a, b);
-    assert_eq!(e.rt.ensure_sandbox("neta").unwrap(), a, "subnet is kept");
+    assert_eq!(e.rt.ensure_sandbox("neta", &Default::default()).unwrap(), a, "subnet is kept");
     let (ip_a, ip_b) = (format!("10.{a}.0.20"), format!("10.{b}.0.20"));
     for (id, net, ip) in [("sa", "neta", &ip_a), ("sb", "netb", &ip_b)] {
         let mut s = spec(&e, id, &["sh", "-c", &format!("echo from-{id} | nc -l -p 9000")]);
@@ -432,7 +437,7 @@ async fn container_joins_several_sandboxes() {
     let mut c = spec(&e, "both", &["sh", "-c", &format!("nc {ip_a} 9000 </dev/null; nc {ip_b} 9000 </dev/null")]);
     c.network = NetworkMode::Sandbox("neta".into());
     c.ip = Some(format!("10.{a}.0.21"));
-    c.networks = vec![hullr_core::NetworkAttach { name: "netb".into(), ip: Some(format!("10.{b}.0.21")) }];
+    c.networks = vec![hullr_core::NetworkAttach { name: "netb".into(), ip: Some(format!("10.{b}.0.21")), aliases: vec![] }];
     let (l, _) = run(&e, c).await;
     assert_eq!(l, ["from-sa", "from-sb"].map(String::from).to_vec());
     for id in ["sa", "sb"] {
@@ -442,6 +447,65 @@ async fn container_joins_several_sandboxes() {
     }
     e.rt.remove_sandbox("neta").unwrap();
     e.rt.remove_sandbox("netb").unwrap();
+}
+
+/// Members resolve each other through the sandbox's DNS server, a name
+/// added to the table later resolves without a restart, /etc/hosts holds
+/// no peers, and an internal network forwards nothing upstream.
+#[tokio::test]
+#[ignore]
+async fn sandbox_dns_resolves_members() {
+    use hullr_runtime::dns::{DnsClient, DnsTable};
+    let e = env();
+    let n = e.rt.ensure_sandbox("proj", &Default::default()).unwrap();
+    let gw = hullr_core::sandbox_gateway(n);
+    assert_eq!(e.rt.sandbox_dns("proj").unwrap().as_deref(), Some(gw.as_str()));
+    let (srv_ip, cli_ip) = (format!("10.{n}.0.30"), format!("10.{n}.0.31"));
+    let names = |extra: bool| {
+        let mut v = vec![("srv".to_string(), srv_ip.clone())];
+        if extra {
+            v.push(("late".to_string(), srv_ip.clone()));
+        }
+        v
+    };
+    let table = |extra: bool, internal: bool| {
+        let mut t = DnsTable { internal, ..Default::default() };
+        t.clients.insert(cli_ip.clone(), DnsClient { names: names(extra), upstreams: vec![] });
+        t
+    };
+    e.rt.set_dns_table("proj", &table(false, false)).unwrap();
+    let mut s = spec(&e, "srv", &["sh", "-c", "echo up | nc -l -p 9000"]);
+    s.network = NetworkMode::Sandbox("proj".into());
+    s.ip = Some(srv_ip.clone());
+    e.rt.create(&s).unwrap();
+    e.rt.start("srv", false).await.unwrap();
+    let script = "nslookup srv | grep -c Address; sleep 2; nslookup late >/dev/null && echo late-ok; grep -c srv /etc/hosts; nslookup example.com >/dev/null && echo ext-ok || echo ext-no";
+    let mut c = spec(&e, "cli", &["sh", "-c", script]);
+    c.network = NetworkMode::Sandbox("proj".into());
+    c.ip = Some(cli_ip.clone());
+    c.embedded_dns = true;
+    c.dns = vec![gw.clone()];
+    let rt_table = {
+        let rt = &e.rt;
+        move || rt.set_dns_table("proj", &table(true, false)).unwrap()
+    };
+    let started = run(&e, c.clone());
+    let late = async {
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        rt_table();
+    };
+    let ((l, _), ()) = tokio::join!(started, late);
+    assert!(l.len() >= 3 && l[1] == "late-ok" && l[2] == "0", "{l:?}");
+    e.rt.set_dns_table("proj", &table(true, true)).unwrap();
+    let mut c2 = c.clone();
+    c2.id = "cli2".into();
+    c2.args = vec!["sh".into(), "-c".into(), "nslookup example.com >/dev/null && echo ext-ok || echo ext-no".into()];
+    let (l, _) = run(&e, c2).await;
+    assert_eq!(l.last().map(String::as_str), Some("ext-no"), "internal: no forwarding");
+    assert!(e.rt.dns_stats("proj").is_ok());
+    let _ = e.rt.stop("srv", 1).await;
+    e.rt.remove("srv").unwrap();
+    e.rt.remove_sandbox("proj").unwrap();
 }
 
 #[tokio::test]

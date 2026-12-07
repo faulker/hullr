@@ -80,7 +80,7 @@ pub fn create(rt: &Runtime, spec: &RunSpec) -> Result<()> {
     let host_hosts = std::fs::read_to_string("/etc/hosts").unwrap_or_default();
     let host_net = matches!(spec.network, NetworkMode::Host);
     std::fs::write(l.file("hosts"), net::hosts_file(&spec.hostname, &spec.network, &spec.extra_hosts, &host_hosts))?;
-    std::fs::write(l.file("resolv.conf"), net::host_resolv_conf(host_net))?;
+    std::fs::write(l.file("resolv.conf"), net::container_resolv_conf(spec, host_net))?;
     std::fs::write(l.file("hostname"), format!("{}\n", spec.hostname))?;
     l.write_state(&state::initial_state())?;
     hullr_core::paths::write_atomic(&l.spec(), &serde_json::to_vec_pretty(spec)?)?;
@@ -286,9 +286,18 @@ pub fn rm_main(dir: &Path) -> i32 {
     }
 }
 
-pub fn ensure_sandbox(rt: &Runtime, name: &str) -> Result<u8> {
+pub fn ensure_sandbox(rt: &Runtime, name: &str, opts: &crate::SandboxOpts) -> Result<u8> {
     let dir = sandbox::dir_for(&rt.cfg.sandboxes_dir, name)?;
-    sandbox::ensure(&rt.cfg.exe, &dir)
+    sandbox::ensure(&rt.cfg.exe, &dir, opts)
+}
+
+pub fn update_spec(rt: &Runtime, spec: &RunSpec) -> Result<()> {
+    let l = rt.existing(&spec.id)?;
+    hullr_core::paths::write_atomic(&l.spec(), &serde_json::to_vec_pretty(spec)?)?;
+    // In place: a running container has this inode bind-mounted.
+    let host_net = matches!(spec.network, NetworkMode::Host);
+    std::fs::write(l.file("resolv.conf"), net::container_resolv_conf(spec, host_net))?;
+    Ok(())
 }
 
 pub fn run_spec(rt: &Runtime, id: &str) -> Result<RunSpec> {
@@ -359,6 +368,11 @@ pub async fn run_in_rootfs(
         group_add: vec![],
         no_new_privileges: false,
         unmask_paths: false,
+        embedded_dns: false,
+        dns: vec![],
+        dns_search: vec![],
+        dns_options: vec![],
+        internal: false,
         ip: None,
         networks: vec![],
     };

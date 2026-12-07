@@ -10,7 +10,7 @@ use serde_yaml::{Mapping, Value};
 /// Keys whose sequence values are appended rather than replaced.
 const APPEND_KEYS: &[&str] = &[
     "ports", "volumes", "env_file", "expose", "extra_hosts", "profiles", "environment", "labels",
-    "args", "tmpfs", "depends_on", "dns", "cap_add", "cap_drop", "devices",
+    "args", "tmpfs", "depends_on", "dns", "dns_search", "dns_opt", "cap_add", "cap_drop", "devices",
     "security_opt",
 ];
 

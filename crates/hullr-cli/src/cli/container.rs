@@ -268,9 +268,24 @@ pub struct RunArgs {
     /// e.g. linux/arm64 (runs under emulation if foreign)
     #[arg(long)]
     pub platform: Option<String>,
-    /// private (default), host, none, container:NAME
+    /// private (default), host, none, container:NAME or a network name; repeat to join more networks (the first is primary)
     #[arg(long, alias = "net")]
-    pub network: Option<String>,
+    pub network: Vec<String>,
+    /// Extra name peers resolve to this container (repeatable)
+    #[arg(long)]
+    pub network_alias: Vec<String>,
+    /// Address on the primary network
+    #[arg(long)]
+    pub ip: Option<String>,
+    /// Upstream DNS server (repeatable)
+    #[arg(long)]
+    pub dns: Vec<String>,
+    /// resolv.conf search domain (repeatable)
+    #[arg(long)]
+    pub dns_search: Vec<String>,
+    /// resolv.conf option (repeatable)
+    #[arg(long)]
+    pub dns_option: Vec<String>,
     /// no, always, unless-stopped, on-failure[:N]
     #[arg(long, default_value = "no")]
     pub restart: String,

@@ -3,7 +3,7 @@
 
 use crate::backend::{Backend, Notifier, TaskGuard};
 use crate::state::*;
-use crate::views::{compose, containers, dialogs, images, system, volumes};
+use crate::views::{compose, containers, dialogs, images, networks, system, volumes};
 use crate::{theme, widgets};
 use eframe::egui::{self, RichText};
 use hullr_core::{Api, ContainerState};
@@ -97,10 +97,8 @@ impl HullrApp {
             });
             ui.add_space(12.0);
             ui.spacing_mut().item_spacing.y = 2.0;
-            let d = &self.st.data;
-            let counts = [d.containers.len(), d.images.len(), d.volumes.len(), d.projects.len()];
-            for (i, page) in Page::ALL.into_iter().enumerate() {
-                let count = counts.get(i).copied().filter(|_| self.st.data.loaded[i]);
+            for page in Page::ALL {
+                let count = self.st.data.page_count(page);
                 if widgets::nav_item(ui, page, self.st.page == page, count) {
                     self.st.page = page;
                     self.st.filter.clear();
@@ -154,6 +152,7 @@ impl eframe::App for HullrApp {
             Page::Containers => containers::show(ui, &mut self.st, &be),
             Page::Images => images::show(ui, &mut self.st, &be),
             Page::Volumes => volumes::show(ui, &mut self.st, &be),
+            Page::Networks => networks::show(ui, &mut self.st, &be),
             Page::Compose => compose::show(ui, &mut self.st, &be),
             Page::System => system::show(ui, &mut self.st, &be),
         });

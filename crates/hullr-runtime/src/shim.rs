@@ -446,8 +446,9 @@ impl Shim {
                         .unwrap_or_else(|| hullr_core::sandbox_ip(crate::sandbox::subnet(&dir), &self.spec.id, 0));
                     links.push(state::BridgeLink { holder, ip });
                 }
-                let tool = net::detect_user_net();
-                if tool.is_none() {
+                // Internal networks get no way out.
+                let tool = if self.spec.internal { None } else { net::detect_user_net() };
+                if tool.is_none() && !self.spec.internal {
                     self.hub.note("hullr: warning: no usable pasta/slirp4netns (or no access to /dev/net/tun); sandbox network only, no internet or published ports");
                 }
                 (NetPlan::Bridge(links), tool)

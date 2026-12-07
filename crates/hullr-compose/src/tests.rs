@@ -506,13 +506,13 @@ networks:
 
     let web = p.container_spec("web").unwrap();
     assert_eq!(web.network, NetworkMode::Sandbox("app".into()));
-    assert_eq!(web.networks, [hullr_core::NetworkAttach { name: "shared-net".into(), ip: None }]);
+    assert_eq!(web.networks, [hullr_core::NetworkAttach { name: "shared-net".into(), ..Default::default() }]);
 
     let api = p.container_spec("api").unwrap();
     assert_eq!(api.network, NetworkMode::Sandbox("shared-net".into()));
     assert!(api.networks.is_empty());
     assert_eq!(api.aliases, ["api", "backend"]);
-    assert!(p.warnings.iter().any(|w| w.contains("ipv4_address")), "{:?}", p.warnings);
+    assert_eq!(api.ip.as_deref(), Some("10.0.0.9"));
 }
 
 #[test]
@@ -820,4 +820,119 @@ fn config_merges_interpolates_and_drops_disabled_services() {
 fn config_reports_invalid_files() {
     let f = fx(&[("compose.yaml", "services: {a: {image: x, depends_on: [missing]}}")]);
     assert!(config_with_process_env(&opts(&f), &BTreeMap::new()).is_err());
+}
+
+#[test]
+fn service_dns_forms() {
+    let p = ok(r#"
+services:
+  a: {image: x, dns: 1.1.1.1, dns_search: corp.local, dns_opt: [ndots:2]}
+  b: {image: x, dns: [8.8.8.8, 9.9.9.9], dns_search: [a.test, b.test]}
+"#);
+    let a = p.container_spec("a").unwrap();
+    assert_eq!((a.dns, a.dns_search, a.dns_options), (vec!["1.1.1.1".into()], vec!["corp.local".into()], vec!["ndots:2".into()]));
+    let b = p.container_spec("b").unwrap();
+    assert_eq!(b.dns, ["8.8.8.8", "9.9.9.9"]);
+    assert_eq!(b.dns_search, ["a.test", "b.test"]);
+}
+
+#[test]
+fn network_ip_and_alias_placement() {
+    let p = ok(r#"
+services:
+  a:
+    image: x
+    networks:
+      front: {aliases: [www], ipv4_address: 10.5.0.10}
+      back: {aliases: [db-side], ipv4_address: 10.6.0.10}
+networks: {front: {}, back: {}}
+"#);
+    assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+    let s = p.container_spec("a").unwrap();
+    assert_eq!(s.network, NetworkMode::Sandbox(p.network_name("front")));
+    assert_eq!(s.ip.as_deref(), Some("10.5.0.10"));
+    assert_eq!(s.aliases, ["a", "www"]);
+    assert_eq!(
+        s.networks,
+        [hullr_core::NetworkAttach {
+            name: p.network_name("back"),
+            ip: Some("10.6.0.10".into()),
+            aliases: vec!["db-side".into()],
+        }]
+    );
+}
+
+#[test]
+fn network_settings_parse() {
+    let p = ok(r#"
+name: app
+services: {a: {image: x}}
+networks:
+  plain: {}
+  ext: {external: true, internal: true}
+  custom:
+    driver: bridge
+    internal: true
+    ipam:
+      config: [{subnet: 10.42.0.0/16}]
+    labels: {tier: back}
+    x-hullr-dns: {upstreams: [1.1.1.1], search: [corp.local]}
+  listlbl:
+    labels: ["a=b", "c=d"]
+"#);
+    assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+    let c = &p.networks["custom"];
+    assert_eq!(c.subnet, Some(42));
+    assert!(c.internal);
+    assert_eq!(c.dns_upstreams, ["1.1.1.1"]);
+    assert_eq!(c.dns_search, ["corp.local"]);
+    let cfgs = p.network_configs();
+    assert_eq!(cfgs.len(), 2, "{cfgs:?}");
+    assert_eq!(cfgs[0].name, "app_custom");
+    assert_eq!(cfgs[0].subnet, Some(42));
+    assert!(cfgs[0].internal);
+    assert_eq!(cfgs[0].labels["tier"], "back");
+    assert_eq!(cfgs[0].dns_upstreams, ["1.1.1.1"]);
+    assert_eq!(cfgs[1].name, "app_listlbl");
+    assert_eq!(cfgs[1].labels["c"], "d");
+}
+
+#[test]
+fn network_invalid_subnet_and_warnings() {
+    let e = load_one("services: {a: {image: x}}\nnetworks: {n: {ipam: {config: [{subnet: 192.168.0.0/24}]}}}")
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("'n'") && e.contains("192.168.0.0/24"), "{e}");
+    let p = ok("services: {a: {image: x}}\nnetworks: {n: {driver: overlay, ipam: {config: [{subnet: 10.1.0.0/16, gateway: 10.1.0.1}]}}}");
+    assert!(p.warnings.iter().any(|w| w.contains("overlay")), "{:?}", p.warnings);
+    assert!(p.warnings.iter().any(|w| w.contains("gateway")), "{:?}", p.warnings);
+}
+
+#[test]
+fn config_hash_tracks_dns_and_network_ip() {
+    let base = "networks: {n: {}}\nservices:\n  s:\n    image: x\n";
+    let a = ok(&format!("{base}    networks: [n]")).config_hash("s");
+    let ip = ok(&format!("{base}    networks: {{n: {{ipv4_address: 10.1.0.5}}}}")).config_hash("s");
+    let dns = ok(&format!("{base}    networks: [n]\n    dns: 1.1.1.1")).config_hash("s");
+    let srch = ok(&format!("{base}    networks: [n]\n    dns_search: x.test")).config_hash("s");
+    let opt = ok(&format!("{base}    networks: [n]\n    dns_opt: [ndots:2]")).config_hash("s");
+    let all = [&a, &ip, &dns, &srch, &opt];
+    for (i, x) in all.iter().enumerate() {
+        for y in &all[i + 1..] {
+            assert_ne!(x, y);
+        }
+    }
+}
+
+#[test]
+fn dns_lists_merge_across_files() {
+    let f = fx(&[
+        ("compose.yaml", "services: {a: {image: x, dns_search: [a.test], dns_opt: [ndots:1]}}"),
+        ("o.yaml", "services: {a: {dns_search: [b.test], dns_opt: [timeout:2]}}"),
+    ]);
+    let mut o = opts(&f);
+    o.files = vec![f.dir.join("compose.yaml"), f.dir.join("o.yaml")];
+    let p = load_with_process_env(&o, &BTreeMap::new()).unwrap();
+    assert_eq!(p.services["a"].dns_search, ["a.test", "b.test"]);
+    assert_eq!(p.services["a"].dns_opt, ["ndots:1", "timeout:2"]);
 }

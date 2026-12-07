@@ -168,22 +168,58 @@ pub fn volume(v: &VolumeInfo) -> Value {
 }
 
 /// Docker-shaped `network inspect` object (plus hullr's `Running`).
+/// The DNS part of a network: server, settings, counters and records.
+pub fn network_dns(n: &NetworkInfo) -> Value {
+    let records: Vec<Value> = n
+        .records
+        .iter()
+        .map(|r| json!({ "Name": r.name, "IP": r.ip, "Container": r.container, "Kind": r.kind.as_str() }))
+        .collect();
+    let stats = n.stats.map(|s| json!({ "Answered": s.answered, "Forwarded": s.forwarded, "Failed": s.failed }));
+    json!({
+        "Server": n.gateway,
+        "Running": n.dns,
+        "Internal": n.internal,
+        "Upstreams": n.upstreams,
+        "Search": n.search,
+        "Stats": stats,
+        "Records": records,
+    })
+}
+
+/// `network inspect`: Docker's shape plus the DNS server and per-member names.
 pub fn network(n: &NetworkInfo) -> Value {
     let containers: serde_json::Map<String, Value> = n
         .containers
         .iter()
         .map(|c| {
             let addr = c.ip.as_ref().map(|ip| format!("{ip}/{}", hullr_core::SANDBOX_PREFIX)).unwrap_or_default();
-            (c.id.clone(), json!({ "Name": c.name, "IPv4Address": addr, "Running": c.running }))
+            let v = json!({
+                "Name": c.name, "IPv4Address": addr, "Running": c.running,
+                "Hostname": c.hostname, "Aliases": c.aliases, "DNS": c.dns,
+            });
+            (c.id.clone(), v)
         })
         .collect();
-    let config: Vec<Value> = if n.subnet.is_empty() { vec![] } else { vec![json!({ "Subnet": n.subnet })] };
+    let config: Vec<Value> = if n.subnet.is_empty() {
+        vec![]
+    } else {
+        let mut c = json!({ "Subnet": n.subnet });
+        if !n.gateway.is_empty() {
+            c["Gateway"] = n.gateway.clone().into();
+        }
+        vec![c]
+    };
     json!({
         "Name": n.name,
         "Driver": "bridge",
         "Scope": "local",
         "IPAM": { "Driver": "default", "Config": config },
+        "Internal": n.internal,
+        "Labels": n.labels,
         "Running": n.running,
+        "Configured": n.configured,
+        "DNS": network_dns(n),
         "Containers": containers,
     })
 }
@@ -256,7 +292,14 @@ mod tests {
             name: "shared-net".into(),
             subnet: "10.90.0.0/16".into(),
             running: true,
-            containers: vec![NetworkMember { id: "abc".into(), name: "app-web-1".into(), ip: Some("10.90.0.2".into()), running: true }],
+            containers: vec![NetworkMember {
+                id: "abc".into(),
+                name: "app-web-1".into(),
+                ip: Some("10.90.0.2".into()),
+                running: true,
+                ..Default::default()
+            }],
+            ..Default::default()
         };
         let v = network(&n);
         assert_eq!(v["Name"], "shared-net");

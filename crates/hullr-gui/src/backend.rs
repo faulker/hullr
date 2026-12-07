@@ -84,16 +84,18 @@ impl Backend {
         }
         let (api, out, flag) = (self.api.clone(), self.out.clone(), self.refreshing.clone());
         self.rt.spawn(async move {
-            let (c, i, v, p, s) = tokio::join!(
+            let (c, i, v, n, p, s) = tokio::join!(
                 api.list_containers(all),
                 api.list_images(),
                 api.list_volumes(),
+                api.list_networks(),
                 api.compose_list(),
                 api.info()
             );
             out.send(Event::Containers(c.map_err(|e| e.to_string())));
             out.send(Event::Images(i.map_err(|e| e.to_string())));
             out.send(Event::Volumes(v.map_err(|e| e.to_string())));
+            out.send(Event::Networks(soft(n)));
             out.send(Event::Compose(soft(p)));
             out.send(Event::Info(s.map_err(|e| e.to_string())));
             flag.store(false, Ordering::SeqCst);
@@ -320,13 +322,14 @@ mod tests {
     fn refresh_sends_all_lists_and_is_reentrant_after() {
         let (b, rx, _api, _rt) = setup();
         b.refresh(true);
-        let evs = collect(&rx, 5);
+        let evs = collect(&rx, 6);
         assert!(evs.iter().any(|e| matches!(e, Event::Containers(Ok(v)) if v.len() == 2)));
         assert!(evs.iter().any(|e| matches!(e, Event::Images(Ok(_)))));
+        assert!(evs.iter().any(|e| matches!(e, Event::Networks(Ok(v)) if v.len() == 2)));
         assert!(evs.iter().any(|e| matches!(e, Event::Compose(Ok(_)))));
         std::thread::sleep(Duration::from_millis(50));
         b.refresh(false);
-        let evs = collect(&rx, 5);
+        let evs = collect(&rx, 6);
         assert!(evs.iter().any(|e| matches!(e, Event::Containers(Ok(v)) if v.len() == 1)));
     }
 

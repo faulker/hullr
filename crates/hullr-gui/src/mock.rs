@@ -10,6 +10,7 @@ pub struct MockApi {
     pub containers: Vec<ContainerInfo>,
     pub images: Vec<ImageInfo>,
     pub volumes: Vec<VolumeInfo>,
+    pub networks: Vec<NetworkInfo>,
     pub calls: Mutex<Vec<String>>,
 }
 
@@ -19,6 +20,7 @@ impl MockApi {
             containers: vec![container("web", ContainerState::Running), container("db", ContainerState::Exited)],
             images: vec![image("docker.io/library/nginx:latest")],
             volumes: vec![volume("pgdata")],
+            networks: sample_networks(),
             calls: Mutex::new(vec![]),
         }
     }
@@ -131,6 +133,9 @@ impl Api for MockApi {
     }
     async fn list_volumes(&self) -> Result<Vec<VolumeInfo>> {
         Ok(self.volumes.clone())
+    }
+    async fn list_networks(&self) -> Result<Vec<NetworkInfo>> {
+        Ok(self.networks.clone())
     }
     async fn create_volume(&self, name: &str) -> Result<VolumeInfo> {
         self.record(format!("volume create {name}"));

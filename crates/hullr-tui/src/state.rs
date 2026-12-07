@@ -25,11 +25,13 @@ pub enum Tab {
     Images,
     Volumes,
     Compose,
+    Networks,
     System,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [Tab::Containers, Tab::Images, Tab::Volumes, Tab::Compose, Tab::System];
+    pub const ALL: [Tab; 6] =
+        [Tab::Containers, Tab::Images, Tab::Volumes, Tab::Compose, Tab::Networks, Tab::System];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -37,6 +39,7 @@ impl Tab {
             Tab::Images => "Images",
             Tab::Volumes => "Volumes",
             Tab::Compose => "Compose",
+            Tab::Networks => "Networks",
             Tab::System => "System",
         }
     }
@@ -54,6 +57,24 @@ impl Tab {
         match self {
             Tab::System => None,
             t => Some(t.index()),
+        }
+    }
+}
+
+/// Sub-tabs of the network detail view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetTab {
+    Leases,
+    Dns,
+}
+
+impl NetTab {
+    pub const ALL: [NetTab; 2] = [NetTab::Leases, NetTab::Dns];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            NetTab::Leases => "Leases",
+            NetTab::Dns => "DNS",
         }
     }
 }
@@ -222,6 +243,8 @@ pub enum Modal {
     Progress(ProgressView),
     /// The selected container's detail pane, fullscreen.
     Detail,
+    /// The selected network's leases and DNS, fullscreen.
+    NetDetail,
 }
 
 pub struct App {
@@ -238,15 +261,15 @@ pub struct App {
     /// The System tab's update section.
     pub updates: hullr_update::Status,
     /// Which lists have loaded at least once.
-    pub loaded: [bool; 4],
+    pub loaded: [bool; 5],
     /// Last refresh error, shown in the empty states.
     pub conn_error: Option<String>,
 
     pub show_all: bool,
     pub filter: String,
     pub filter_edit: bool,
-    pub sel: [usize; 4],
-    sel_key: [Option<String>; 4],
+    pub sel: [usize; 5],
+    sel_key: [Option<String>; 5],
 
     pub modal: Modal,
     pub status: Option<Status>,
@@ -255,6 +278,9 @@ pub struct App {
     pub detail_tab: DetailTab,
     pub log_prefs: LogPrefs,
     pub networks: Vec<NetworkInfo>,
+    /// Sub-tab and scroll offset of the network detail view.
+    pub net_tab: NetTab,
+    pub net_scroll: usize,
     /// Mouse capture is on (the runtime enables it at start).
     pub mouse: bool,
     /// Terminal size (columns, rows), for mouse hit testing.
@@ -284,12 +310,12 @@ impl App {
             projects: vec![],
             info: None,
             updates: hullr_update::Status::Idle,
-            loaded: [false; 4],
+            loaded: [false; 5],
             conn_error: None,
             show_all: true,
             filter: String::new(),
             filter_edit: false,
-            sel: [0; 4],
+            sel: [0; 5],
             sel_key: Default::default(),
             modal: Modal::None,
             status: None,
@@ -297,6 +323,8 @@ impl App {
             detail_tab: DetailTab::Logs,
             log_prefs: LogPrefs::default(),
             networks: vec![],
+            net_tab: NetTab::Leases,
+            net_scroll: 0,
             mouse: true,
             size: crossterm::terminal::size().unwrap_or((80, 24)),
             watching: None,
@@ -342,12 +370,17 @@ impl App {
         self.projects.iter().filter(|p| self.matches(&[&p.project])).collect()
     }
 
+    pub fn visible_networks(&self) -> Vec<&NetworkInfo> {
+        self.networks.iter().filter(|n| self.matches(&[&n.name, &n.subnet])).collect()
+    }
+
     fn visible_len(&self, tab: Tab) -> usize {
         match tab {
             Tab::Containers => self.visible_containers().len(),
             Tab::Images => self.visible_images().len(),
             Tab::Volumes => self.visible_volumes().len(),
             Tab::Compose => self.visible_projects().len(),
+            Tab::Networks => self.visible_networks().len(),
             Tab::System => 0,
         }
     }
@@ -358,6 +391,7 @@ impl App {
             Tab::Images => self.visible_images().get(i).map(|c| c.id.clone()),
             Tab::Volumes => self.visible_volumes().get(i).map(|c| c.name.clone()),
             Tab::Compose => self.visible_projects().get(i).map(|c| c.project.clone()),
+            Tab::Networks => self.visible_networks().get(i).map(|n| n.name.clone()),
             Tab::System => None,
         }
     }
@@ -372,6 +406,10 @@ impl App {
 
     pub fn selected_volume(&self) -> Option<&VolumeInfo> {
         self.visible_volumes().get(self.sel[2]).copied()
+    }
+
+    pub fn selected_network(&self) -> Option<&NetworkInfo> {
+        self.visible_networks().get(self.sel[4]).copied()
     }
 
     pub fn selected_project(&self) -> Option<&ComposeStatus> {
@@ -495,8 +533,13 @@ impl App {
             }
             Msg::Networks(r) => {
                 // Older engines have no networks; that is not a connection error.
-                if let Ok(v) = r {
+                if let Ok(mut v) = r {
+                    v.sort_by(|a, b| a.name.cmp(&b.name));
                     self.networks = v;
+                    self.loaded[4] = true;
+                    self.reselect(Tab::Networks);
+                    let max = crate::views::networks::max_scroll(self);
+                    self.net_scroll = self.net_scroll.min(max);
                 }
             }
             Msg::Top { id, result } => {
@@ -669,6 +712,14 @@ impl App {
         }
         let at = Position::new(m.column, m.row);
         let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        if self.modal == Modal::NetDetail {
+            match m.kind {
+                MouseEventKind::ScrollUp => self.scroll_net(-(WHEEL_ROWS as isize)),
+                MouseEventKind::ScrollDown => self.scroll_net(WHEEL_ROWS as isize),
+                _ => {}
+            }
+            return;
+        }
         let fullscreen = matches!(self.modal, Modal::Detail);
         if !fullscreen && (self.modal != Modal::None || self.tab != Tab::Containers) {
             if self.modal == Modal::None {
@@ -770,6 +821,10 @@ impl App {
                     self.modal = Modal::Progress(v);
                 }
             }
+            Modal::NetDetail => {
+                self.modal = Modal::NetDetail;
+                self.net_detail_key(k);
+            }
             Modal::Detail => {
                 self.modal = Modal::Detail;
                 if self.log_prefs.search_edit {
@@ -850,7 +905,7 @@ impl App {
             KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => self.filter.push(c),
             _ => {}
         }
-        for t in [Tab::Containers, Tab::Images, Tab::Volumes, Tab::Compose] {
+        for t in [Tab::Containers, Tab::Images, Tab::Volumes, Tab::Compose, Tab::Networks] {
             if let Some(slot) = t.list_slot() {
                 self.sel_key[slot] = None;
                 self.sel[slot] = 0;
@@ -875,12 +930,12 @@ impl App {
             KeyCode::BackTab => self.switch_tab(Tab::from_index(self.tab.index() + Tab::ALL.len() - 1)),
             KeyCode::Right => self.switch_tab(Tab::from_index(self.tab.index() + 1)),
             KeyCode::Left => self.switch_tab(Tab::from_index(self.tab.index() + Tab::ALL.len() - 1)),
-            KeyCode::Char(c @ '1'..='5') => self.switch_tab(Tab::from_index(c as usize - '1' as usize)),
+            KeyCode::Char(c @ '1'..='6') => self.switch_tab(Tab::from_index(c as usize - '1' as usize)),
             KeyCode::Char('/') => self.filter_edit = true,
             KeyCode::Esc => {
                 if !self.filter.is_empty() {
                     self.filter.clear();
-                    for t in [Tab::Containers, Tab::Images, Tab::Volumes, Tab::Compose] {
+                    for t in [Tab::Containers, Tab::Images, Tab::Volumes, Tab::Compose, Tab::Networks] {
                         self.reselect(t);
                     }
                 }
@@ -909,6 +964,7 @@ impl App {
                 Tab::Images => self.image_key(k),
                 Tab::Volumes => self.volume_key(k),
                 Tab::Compose => self.compose_key(k),
+                Tab::Networks => self.network_key(k),
                 Tab::System => self.system_key(k, cmds),
             },
         }
@@ -1040,6 +1096,51 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// Keys on the Networks list: Enter or `l` opens the leases and DNS view.
+    fn network_key(&mut self, k: KeyEvent) {
+        if matches!(k.code, KeyCode::Char('l') | KeyCode::Enter) {
+            if self.selected_network().is_some() {
+                self.net_scroll = 0;
+                self.modal = Modal::NetDetail;
+            } else {
+                self.set_status(Level::Info, "No network selected");
+            }
+        }
+    }
+
+    /// Keys in the network detail view: sub-tabs, scrolling, back.
+    fn net_detail_key(&mut self, k: KeyEvent) {
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        let page = LOG_PAGE as isize;
+        match k.code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('l') | KeyCode::Enter => self.modal = Modal::None,
+            KeyCode::Char(']') | KeyCode::Right | KeyCode::Tab => self.set_net_tab(NetTab::Dns),
+            KeyCode::Char('[') | KeyCode::Left | KeyCode::BackTab => self.set_net_tab(NetTab::Leases),
+            KeyCode::Char('j') | KeyCode::Down => self.scroll_net(1),
+            KeyCode::Char('k') | KeyCode::Up => self.scroll_net(-1),
+            KeyCode::PageDown => self.scroll_net(page),
+            KeyCode::PageUp => self.scroll_net(-page),
+            KeyCode::Char('d') if ctrl => self.scroll_net(page),
+            KeyCode::Char('u') if ctrl => self.scroll_net(-page),
+            KeyCode::Char('g') | KeyCode::Home => self.net_scroll = 0,
+            KeyCode::Char('G') | KeyCode::End => self.net_scroll = crate::views::networks::max_scroll(self),
+            _ => {}
+        }
+    }
+
+    fn set_net_tab(&mut self, t: NetTab) {
+        if t != self.net_tab {
+            self.net_tab = t;
+            self.net_scroll = 0;
+        }
+    }
+
+    /// Scroll the network detail rows, clamped to the content.
+    fn scroll_net(&mut self, delta: isize) {
+        let max = crate::views::networks::max_scroll(self);
+        self.net_scroll = (self.net_scroll as isize + delta).clamp(0, max as isize) as usize;
     }
 
     fn volume_key(&mut self, k: KeyEvent) {
@@ -1208,7 +1309,7 @@ mod tests {
         assert_eq!(app.tab, Tab::Volumes);
         app.update(code(KeyCode::BackTab));
         assert_eq!(app.tab, Tab::Images);
-        app.update(key('5'));
+        app.update(key('6'));
         assert_eq!(app.tab, Tab::System);
         let cmds = app.update(key('1'));
         assert_eq!(app.tab, Tab::Containers);
@@ -1227,7 +1328,7 @@ mod tests {
     #[test]
     fn system_tab_checks_for_updates_once() {
         let mut app = loaded();
-        let cmds = app.update(key('5'));
+        let cmds = app.update(key('6'));
         assert!(cmds.contains(&Cmd::CheckUpdate));
         assert_eq!(app.updates, hullr_update::Status::Checking);
         // `u` does nothing while the check runs, and leaving and coming back
@@ -1236,7 +1337,7 @@ mod tests {
         app.update(Msg::UpdateChecked(Ok(None)));
         assert_eq!(app.updates, hullr_update::Status::UpToDate);
         app.update(key('1'));
-        assert!(!app.update(key('5')).contains(&Cmd::CheckUpdate));
+        assert!(!app.update(key('6')).contains(&Cmd::CheckUpdate));
         // `u` checks again.
         assert!(app.update(key('u')).contains(&Cmd::CheckUpdate));
     }
@@ -1244,7 +1345,7 @@ mod tests {
     #[test]
     fn update_asks_then_installs() {
         let mut app = loaded();
-        app.update(key('5'));
+        app.update(key('6'));
         app.update(Msg::UpdateChecked(Ok(Some(release("9.0.0")))));
         app.update(key('u'));
         assert!(matches!(&app.modal, Modal::Confirm { prompt, .. }
@@ -1262,7 +1363,7 @@ mod tests {
     #[test]
     fn update_failures_are_shown() {
         let mut app = loaded();
-        app.update(key('5'));
+        app.update(key('6'));
         app.update(Msg::UpdateChecked(Err("cannot reach GitHub".into())));
         assert_eq!(app.updates, hullr_update::Status::Failed("cannot reach GitHub".into()));
         app.update(Msg::UpdateInstalled(Err("permission denied".into())));
@@ -1745,5 +1846,43 @@ mod tests {
         let mut app = App::new();
         app.update(Msg::Resize { w: 200, h: 50 });
         assert_eq!(app.size, (200, 50));
+    }
+
+    #[test]
+    fn networks_tab_navigation_and_detail_keys() {
+        let mut app = App::new();
+        let mut a = network("alpha");
+        a.records = (0..30)
+            .map(|i| hullr_core::DnsRecord { name: format!("n{i}"), ip: "10.89.0.9".into(), ..Default::default() })
+            .collect();
+        app.update(Msg::Networks(Ok(vec![network("beta"), a])));
+        app.update(key('5'));
+        assert_eq!(app.tab, Tab::Networks);
+        assert_eq!(app.selected_network().unwrap().name, "alpha");
+        app.update(key('j'));
+        assert_eq!(app.selected_network().unwrap().name, "beta");
+        app.update(key('k'));
+        app.update(key('l'));
+        assert_eq!(app.modal, Modal::NetDetail);
+        app.update(key(']'));
+        assert_eq!(app.net_tab, NetTab::Dns);
+        app.update(key('G'));
+        assert!(app.net_scroll > 0);
+        app.update(key('g'));
+        assert_eq!(app.net_scroll, 0);
+        app.update(key('['));
+        assert_eq!(app.net_tab, NetTab::Leases);
+        app.update(key('q'));
+        assert_eq!(app.modal, Modal::None);
+        app.update(key('6'));
+        assert_eq!(app.tab, Tab::System);
+    }
+
+    #[test]
+    fn enter_on_empty_networks_list_opens_nothing() {
+        let mut app = App::new();
+        app.update(key('5'));
+        app.update(Msg::Key(KeyEvent::from(KeyCode::Enter)));
+        assert_eq!(app.modal, Modal::None);
     }
 }

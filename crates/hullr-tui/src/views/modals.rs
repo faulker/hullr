@@ -15,7 +15,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
     (
         "Everywhere",
         &[
-            ("1-5, Tab, arrows", "switch tab (Containers, Images, Volumes, Compose, System)"),
+            ("1-6, Tab, arrows", "switch tab (Containers, Images, Volumes, Compose, Networks, System)"),
             ("j / k, Up / Down", "move selection"),
             ("g / G, Home / End", "jump to first / last"),
             ("/", "filter the list (Enter keeps it, Esc clears it)"),
@@ -53,6 +53,14 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
     ),
     ("Volumes", &[("n", "new volume"), ("d, Delete", "remove (asks first)")]),
     ("Compose", &[("u", "up: bring up a folder with compose.yaml"), ("x, d", "down the selected project (asks first)")]),
+    (
+        "Networks",
+        &[
+            ("l, Enter", "open leases and DNS for the selected network (read-only)"),
+            ("[ / ]", "Leases / DNS sub-tab (Left / Right too)"),
+            ("j / k, PgUp / PgDn", "scroll the rows; Esc goes back"),
+        ],
+    ),
     ("System", &[("u", "update hullr when a newer release is out (asks first), else check again")]),
     (
         "Fullscreen",
@@ -68,7 +76,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
 
 pub fn draw(f: &mut Frame, area: Rect, app: &App) {
     match &app.modal {
-        Modal::None | Modal::Detail => {}
+        Modal::None | Modal::Detail | Modal::NetDetail => {}
         Modal::Help => draw_help(f, area),
         Modal::Confirm { prompt, .. } => draw_confirm(f, area, prompt),
         Modal::Input { title, hint, buf, .. } => draw_input(f, area, title, hint, buf),
@@ -192,6 +200,9 @@ pub fn status_line(app: &App) -> Line<'static> {
     }
     use crate::detail::DetailTab;
     use crate::state::Tab;
+    if matches!(app.modal, Modal::NetDetail) {
+        return hints(&[("j/k", "scroll"), ("g/G", "top/bottom"), ("[ ]", "Leases/DNS"), ("Esc", "back")]);
+    }
     if matches!(app.modal, Modal::Detail) {
         let mut pairs = vec![("j/k", "scroll"), ("g/G", "top/bottom"), ("[ ]", "tab")];
         if app.detail_tab == DetailTab::Logs {
@@ -215,6 +226,7 @@ pub fn status_line(app: &App) -> Line<'static> {
         Tab::Images => vec![("p", "pull"), ("r", "run"), ("d", "remove")],
         Tab::Volumes => vec![("n", "new"), ("d", "remove")],
         Tab::Compose => vec![("u", "up"), ("x", "down")],
+        Tab::Networks => vec![("Enter", "leases and DNS")],
         Tab::System => vec![("P", "prune"), ("u", "update")],
     };
     pairs.extend([("/", "filter"), ("?", "help"), ("q", "quit")]);

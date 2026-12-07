@@ -15,6 +15,7 @@
 
 pub mod caps;
 pub mod emulation;
+pub mod dns;
 pub mod net;
 pub mod state;
 pub mod user;
@@ -134,6 +135,22 @@ pub struct RunSpec {
     /// Skip masking /proc and /sys paths (`systempaths=unconfined`).
     #[serde(default)]
     pub unmask_paths: bool,
+    /// Peers resolve through the sandbox's DNS server (`dns` then holds its
+    /// address); otherwise the engine writes them into /etc/hosts.
+    #[serde(default)]
+    pub embedded_dns: bool,
+    /// resolv.conf nameservers; empty means derived from the host's.
+    #[serde(default)]
+    pub dns: Vec<String>,
+    /// resolv.conf search domains; empty means the host's.
+    #[serde(default)]
+    pub dns_search: Vec<String>,
+    /// resolv.conf options; empty means the host's.
+    #[serde(default)]
+    pub dns_options: Vec<String>,
+    /// Only on internal networks: no pasta/slirp, so no outbound traffic.
+    #[serde(default)]
+    pub internal: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,6 +182,27 @@ pub struct SandboxInfo {
     pub subnet: u8,
     /// Its bridge holder is alive.
     pub running: bool,
+    /// Its holder serves DNS.
+    #[serde(default)]
+    pub dns: bool,
+}
+
+/// How to start a sandbox.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxOpts {
+    /// Wanted subnet; the current one (else a free one) when unset.
+    pub subnet: Option<u8>,
+    /// Second octet free subnets are searched from.
+    pub first: u8,
+    /// Replace a running sandbox whose holder has no DNS server (only safe
+    /// when no container uses it).
+    pub replace_without_dns: bool,
+}
+
+impl Default for SandboxOpts {
+    fn default() -> Self {
+        Self { subnet: None, first: hullr_core::SANDBOX_SUBNET_FIRST, replace_without_dns: false }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -267,13 +305,38 @@ impl Runtime {
     }
     /// Ensure a named sandbox network exists; returns its subnet's second
     /// octet (`10.<n>.0.0/16`).
-    pub fn ensure_sandbox(&self, name: &str) -> Result<u8> {
-        imp!(runtime::ensure_sandbox(self, name))
+    pub fn ensure_sandbox(&self, name: &str, opts: &SandboxOpts) -> Result<u8> {
+        imp!(runtime::ensure_sandbox(self, name, opts))
+    }
+    /// Address of a sandbox's embedded DNS server, when it runs one.
+    pub fn sandbox_dns(&self, name: &str) -> Result<Option<String>> {
+        imp!(Ok(sandbox::dns_addr(&sandbox::dir_for(&self.cfg.sandboxes_dir, name)?)))
+    }
+    /// Replace the names a sandbox's DNS server answers. Takes effect at
+    /// once.
+    pub fn set_dns_table(&self, name: &str, table: &dns::DnsTable) -> Result<()> {
+        dns::write_table(&self.sandbox_dir(name)?, table).map_err(Into::into)
+    }
+    /// The query counters a sandbox's DNS server last wrote.
+    pub fn dns_stats(&self, name: &str) -> Result<Option<hullr_core::DnsStats>> {
+        let dir = self.sandbox_dir(name)?;
+        Ok(dir.join(dns::STATS).exists().then(|| dns::load_stats(&dir)))
+    }
+    fn sandbox_dir(&self, name: &str) -> Result<PathBuf> {
+        if name.is_empty() || name.contains('/') || name.starts_with('.') {
+            return Err(hullr_core::Error::Invalid(format!("bad network name '{name}'")));
+        }
+        Ok(self.cfg.sandboxes_dir.join(name))
     }
     /// Rewrite a container's `/etc/hosts` with `entries` (name, ip). Takes
     /// effect at once in a running container.
     pub fn set_hosts(&self, id: &str, entries: &[(String, String)]) -> Result<()> {
         imp!(runtime::set_hosts(self, id, entries))
+    }
+    /// Replace a container's spec (used for its next start) and rewrite its
+    /// resolv.conf in place.
+    pub fn update_spec(&self, spec: &RunSpec) -> Result<()> {
+        imp!(runtime::update_spec(self, spec))
     }
     /// The spec a container was created with (its actual network addresses).
     pub fn run_spec(&self, id: &str) -> Result<RunSpec> {

@@ -86,6 +86,11 @@ async fn run() -> hullr_core::Result<i32> {
                 group_add: vec![],
                 no_new_privileges: false,
                 unmask_paths: false,
+                embedded_dns: false,
+                dns: vec![],
+                dns_search: vec![],
+                dns_options: vec![],
+                internal: false,
                 ip: None,
                 networks: vec![],
             };
@@ -205,7 +210,7 @@ async fn run() -> hullr_core::Result<i32> {
             Ok(0)
         }
         "sandbox" => {
-            rt.ensure_sandbox(&id()?)?;
+            rt.ensure_sandbox(&id()?, &Default::default())?;
             Ok(0)
         }
         "rmsandbox" => {

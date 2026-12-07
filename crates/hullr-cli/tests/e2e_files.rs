@@ -123,6 +123,13 @@ fn services_have_their_own_network_namespace() {
     // Both bind :80; the probe reaches each by name, not via localhost; the
     // joined service shares a's netns and sees a's port on 127.0.0.1.
     p.wait_for_logs(&["probe:from-a:from-b:no-local", "joined:from-a"]);
+    // Peers resolve through the embedded DNS server, not /etc/hosts.
+    let a = format!("{}-a-1", p.name);
+    let (ok, out) = p.run(&["exec", &a, "sh", "-c", "getent hosts b; echo ---; cat /etc/hosts"]);
+    assert!(ok, "{out}");
+    let (lookup, hosts) = out.split_once("---").expect("separator");
+    assert!(lookup.split_whitespace().any(|w| w == "b"), "b did not resolve:\n{out}");
+    assert!(!hosts.split_whitespace().any(|w| w == "b" || w.starts_with(&format!("{}-b", p.name))), "peer in /etc/hosts:\n{hosts}");
     let (ok, out) = p.compose(&["down", "-v"]);
     assert!(ok, "{out}");
 }

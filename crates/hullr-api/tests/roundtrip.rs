@@ -45,8 +45,33 @@ impl Api for Fake {
         Ok(VolumeInfo { name: name.into(), path: "/v".into(), created: 0, labels })
     }
     async fn list_networks(&self) -> Result<Vec<NetworkInfo>> {
-        Ok(vec![NetworkInfo { name: "shared-net".into(), subnet: "10.90.0.0/16".into(), running: true, containers: vec![] }])
+        let rec = DnsRecord { name: "db".into(), ip: "10.90.0.2".into(), container: "app-db-1".into(), kind: DnsRecordKind::Alias };
+        Ok(vec![NetworkInfo {
+            name: "shared-net".into(),
+            subnet: "10.90.0.0/16".into(),
+            running: true,
+            gateway: "10.90.0.1".into(),
+            dns: true,
+            records: vec![rec],
+            stats: Some(DnsStats { answered: 3, forwarded: 2, failed: 1 }),
+            ..Default::default()
+        }])
     }
+    async fn create_network(&self, cfg: NetworkConfig) -> Result<NetworkInfo> {
+        Ok(NetworkInfo { name: cfg.name, internal: cfg.internal, configured: true, ..Default::default() })
+    }
+    async fn remove_network(&self, name: &str, force: bool) -> Result<()> {
+        if (name, force) == ("n", true) { Ok(()) } else { Err(Error::Conflict("busy".into())) }
+    }
+    async fn prune_networks(&self) -> Result<Vec<String>> { Ok(vec!["idle".into()]) }
+    async fn connect_network(&self, req: NetworkConnect) -> Result<()> {
+        if req.aliases == ["api"] && req.ip.as_deref() == Some("10.90.0.9") { Ok(()) } else { uns() }
+    }
+    async fn disconnect_network(&self, network: &str, container: &str) -> Result<()> {
+        if (network, container) == ("n", "web") { Ok(()) } else { uns() }
+    }
+    async fn network_defaults(&self) -> Result<NetworkDefaults> { Ok(NetworkDefaults::default()) }
+    async fn set_network_defaults(&self, d: NetworkDefaults) -> Result<NetworkDefaults> { Ok(d) }
     async fn inspect_network(&self, name: &str) -> Result<NetworkInfo> {
         if name == "shared-net" { Ok(NetworkInfo { name: name.into(), ..Default::default() }) } else { Err(Error::NotFound(format!("no such network: {name}"))) }
     }
@@ -159,6 +184,27 @@ async fn docker_parity_calls() {
     assert_eq!((nets[0].name.as_str(), nets[0].subnet.as_str(), nets[0].running), ("shared-net", "10.90.0.0/16", true));
     assert_eq!(c.inspect_network("shared-net").await.unwrap().name, "shared-net");
     assert!(matches!(c.inspect_network("nope").await, Err(Error::NotFound(_))));
+    assert_eq!((nets[0].gateway.as_str(), nets[0].dns), ("10.90.0.1", true));
+    assert_eq!(nets[0].records[0].kind, DnsRecordKind::Alias);
+    assert_eq!(nets[0].stats, Some(DnsStats { answered: 3, forwarded: 2, failed: 1 }));
+    let made = c.create_network(NetworkConfig { name: "n".into(), internal: true, ..Default::default() }).await.unwrap();
+    assert!(made.internal && made.configured);
+    c.remove_network("n", true).await.unwrap();
+    assert!(matches!(c.remove_network("n", false).await, Err(Error::Conflict(_))));
+    assert_eq!(c.prune_networks().await.unwrap(), ["idle"]);
+    let req = NetworkConnect { network: "n".into(), container: "web".into(), aliases: vec!["api".into()], ip: Some("10.90.0.9".into()) };
+    c.connect_network(req).await.unwrap();
+    c.disconnect_network("n", "web").await.unwrap();
+    assert!(c.network_defaults().await.unwrap().embedded_dns);
+    let d = NetworkDefaults { dns_upstreams: vec!["9.9.9.9".into()], embedded_dns: false, ..Default::default() };
+    assert_eq!(c.set_network_defaults(d.clone()).await.unwrap(), d);
+}
+
+/// A NetworkInfo from an older server (no DNS fields) still parses.
+#[test]
+fn old_network_info_parses() {
+    let n: NetworkInfo = serde_json::from_str(r#"{"name":"a","subnet":"","running":false,"containers":[{"id":"i","name":"n","ip":null,"running":true}]}"#).unwrap();
+    assert_eq!((n.name.as_str(), n.dns, n.records.len(), n.containers[0].aliases.len()), ("a", false, 0, 0));
 }
 
 #[tokio::test]

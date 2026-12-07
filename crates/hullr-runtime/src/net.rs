@@ -74,6 +74,35 @@ pub fn host_resolv_conf(host_net: bool) -> String {
     resolv_conf(&host, upstream.as_deref(), host_net)
 }
 
+/// A container's resolv.conf: `base` (derived from the host's) with the
+/// spec's nameservers, search domains and options put in place of the
+/// host's where it sets them.
+pub fn with_overrides(base: &str, dns: &[String], search: &[String], options: &[String]) -> String {
+    let mut out = String::new();
+    let keep = |l: &str, key: &str, own: &[String]| l.trim_start().starts_with(key) && own.is_empty();
+    for l in base.lines() {
+        if keep(l, "search", search) || keep(l, "options", options) || keep(l, "nameserver", dns) {
+            out.push_str(l.trim());
+            out.push('\n');
+        }
+    }
+    if !search.is_empty() {
+        out.push_str(&format!("search {}\n", search.join(" ")));
+    }
+    if !options.is_empty() {
+        out.push_str(&format!("options {}\n", options.join(" ")));
+    }
+    for s in dns {
+        out.push_str(&format!("nameserver {s}\n"));
+    }
+    out
+}
+
+/// resolv.conf for the container `spec` describes.
+pub fn container_resolv_conf(spec: &crate::RunSpec, host_net: bool) -> String {
+    with_overrides(&host_resolv_conf(host_net), &spec.dns, &spec.dns_search, &spec.dns_options)
+}
+
 pub fn find_on_path(bin: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_else(|| "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin".into());
     std::env::split_paths(&path)
@@ -347,6 +376,16 @@ mod tests {
         // Host networking can use the stub directly.
         assert!(resolv_conf(stub, None, true).contains("127.0.0.53"));
         assert_eq!(resolv_conf("nameserver 9.9.9.9\n", None, false), "nameserver 9.9.9.9\n");
+    }
+
+    #[test]
+    fn resolv_overrides() {
+        let base = "options edns0\nsearch lan\nnameserver 192.168.1.1\n";
+        assert_eq!(with_overrides(base, &[], &[], &[]), base);
+        let embedded = with_overrides(base, &["10.89.0.1".into()], &[], &[]);
+        assert_eq!(embedded, "options edns0\nsearch lan\nnameserver 10.89.0.1\n");
+        let all = with_overrides(base, &["9.9.9.9".into()], &["a.test".into(), "b".into()], &["ndots:2".into()]);
+        assert_eq!(all, "search a.test b\noptions ndots:2\nnameserver 9.9.9.9\n");
     }
 
     #[test]

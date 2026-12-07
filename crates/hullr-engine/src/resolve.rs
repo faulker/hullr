@@ -94,7 +94,9 @@ pub async fn create(engine: &Engine, mut spec: ContainerSpec, progress: Progress
     if !spec.networks.is_empty() && !matches!(spec.network, NetworkMode::Sandbox(_)) {
         return Err(Error::Invalid("extra networks need a sandbox network as the primary one".into()));
     }
+    crate::netconfig::check_servers(&spec.dns)?;
     crate::networks::assign(engine, &mut spec, &name, &existing)?;
+    let dns = crate::networks::plan_for(engine, &spec, &existing)?;
 
     let security = SecurityOpts::parse(&spec.security_opt)?;
     let run = RunSpec {
@@ -125,6 +127,11 @@ pub async fn create(engine: &Engine, mut spec: ContainerSpec, progress: Progress
         networks: spec.networks.clone(),
         no_new_privileges: security.no_new_privileges,
         unmask_paths: security.unmask_paths,
+        embedded_dns: dns.embedded,
+        dns: dns.nameservers,
+        dns_search: dns.search,
+        dns_options: dns.options,
+        internal: dns.internal,
     };
     // Reject unknown capability names now rather than at start.
     hullr_runtime::caps::effective(&run.cap_add, &run.cap_drop)?;
@@ -148,7 +155,7 @@ pub async fn create(engine: &Engine, mut spec: ContainerSpec, progress: Progress
         volumes: vol_names,
     };
     records::save(&engine.paths, &rec)?;
-    // Its own /etc/hosts and every peer's now include it.
+    // Its peers resolve it now (DNS tables, or /etc/hosts without DNS).
     let all = records::list(&engine.paths)?;
     crate::networks::refresh(engine, &crate::networks::networks_of(&rec, &all))?;
     engine.emit(EventKind::ContainerCreated, &id, &name);

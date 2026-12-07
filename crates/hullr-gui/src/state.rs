@@ -5,7 +5,7 @@
 use hullr_core::api::Progress;
 use hullr_core::{
     ComposeOptions, ComposeStatus, ContainerInfo, ContainerSpec, ContainerState, ImageInfo, Mount,
-    Platform, PortMapping, Protocol, RestartPolicy, Stats, SystemInfo, VolumeInfo,
+    NetworkInfo, Platform, PortMapping, Protocol, RestartPolicy, Stats, SystemInfo, VolumeInfo,
 };
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -569,18 +569,20 @@ pub enum Page {
     Containers,
     Images,
     Volumes,
+    Networks,
     Compose,
     System,
 }
 
 impl Page {
-    pub const ALL: [Page; 5] = [Page::Containers, Page::Images, Page::Volumes, Page::Compose, Page::System];
+    pub const ALL: [Page; 6] = [Page::Containers, Page::Images, Page::Volumes, Page::Networks, Page::Compose, Page::System];
 
     pub fn title(self) -> &'static str {
         match self {
             Page::Containers => "Containers",
             Page::Images => "Images",
             Page::Volumes => "Volumes",
+            Page::Networks => "Networks",
             Page::Compose => "Compose",
             Page::System => "System",
         }
@@ -698,6 +700,7 @@ pub enum Event {
     Containers(Result<Vec<ContainerInfo>, String>),
     Images(Result<Vec<ImageInfo>, String>),
     Volumes(Result<Vec<VolumeInfo>, String>),
+    Networks(Result<Vec<NetworkInfo>, String>),
     Compose(Result<Vec<ComposeStatus>, String>),
     Info(Result<SystemInfo, String>),
     Stats { id: String, stats: Stats },
@@ -718,10 +721,27 @@ pub struct Data {
     pub containers: Vec<ContainerInfo>,
     pub images: Vec<ImageInfo>,
     pub volumes: Vec<VolumeInfo>,
+    pub networks: Vec<NetworkInfo>,
     pub projects: Vec<ComposeStatus>,
     pub info: Option<SystemInfo>,
-    pub loaded: [bool; 4],
+    /// Containers, images, volumes, compose, networks (in that order).
+    pub loaded: [bool; 5],
     pub error: Option<String>,
+}
+
+impl Data {
+    /// Sidebar count for a page once its list has loaded (none for System).
+    pub fn page_count(&self, page: Page) -> Option<usize> {
+        let (n, loaded) = match page {
+            Page::Containers => (self.containers.len(), self.loaded[0]),
+            Page::Images => (self.images.len(), self.loaded[1]),
+            Page::Volumes => (self.volumes.len(), self.loaded[2]),
+            Page::Networks => (self.networks.len(), self.loaded[4]),
+            Page::Compose => (self.projects.len(), self.loaded[3]),
+            Page::System => return None,
+        };
+        loaded.then_some(n)
+    }
 }
 
 pub struct AppState {
@@ -733,6 +753,8 @@ pub struct AppState {
     pub filter: String,
 
     pub selected: Option<String>,
+    /// Network picked on the Networks page.
+    pub selected_network: Option<String>,
     pub logs: LogView,
     pub stats: StatsHistory,
 
@@ -780,6 +802,7 @@ impl AppState {
             show_all: true,
             filter: String::new(),
             selected: None,
+            selected_network: None,
             logs: LogView::default(),
             stats: StatsHistory::default(),
             toasts: Toasts::default(),
@@ -812,6 +835,17 @@ impl AppState {
 
     pub fn dismiss_op(&mut self, id: u64) {
         self.ops.retain(|o| o.id != id);
+    }
+
+    /// The network picked on the Networks page, if it still exists.
+    pub fn selected_network_info(&self) -> Option<&NetworkInfo> {
+        let n = self.selected_network.as_deref()?;
+        self.data.networks.iter().find(|x| x.name == n)
+    }
+
+    /// Select a network on the Networks page; picking the selected one again clears it.
+    pub fn toggle_network(&mut self, name: &str) {
+        self.selected_network = if self.selected_network.as_deref() == Some(name) { None } else { Some(name.to_string()) };
     }
 
     pub fn selected_container(&self) -> Option<&ContainerInfo> {
@@ -880,6 +914,17 @@ impl AppState {
                     v.sort_by(|a, b| a.name.cmp(&b.name));
                     self.data.volumes = v;
                     self.data.loaded[2] = true;
+                }
+                Err(e) => self.engine_error(e, now),
+            },
+            Event::Networks(r) => match r {
+                Ok(mut v) => {
+                    v.sort_by(|a, b| a.name.cmp(&b.name));
+                    if self.selected_network.as_ref().is_some_and(|n| !v.iter().any(|x| &x.name == n)) {
+                        self.selected_network = None;
+                    }
+                    self.data.networks = v;
+                    self.data.loaded[4] = true;
                 }
                 Err(e) => self.engine_error(e, now),
             },
@@ -1238,6 +1283,22 @@ mod tests {
         assert_eq!(s.visible_containers().len(), 1);
         s.filter = "nginx".into();
         assert_eq!(s.visible_containers().len(), 2, "matches the image");
+    }
+
+    #[test]
+    fn network_selection_toggles_and_survives_refresh() {
+        let mut s = AppState::new();
+        s.apply(Event::Networks(Ok(crate::testutil::sample_networks())), 0.0);
+        assert_eq!(s.data.page_count(Page::Networks), Some(2));
+        s.toggle_network("shop_default");
+        assert_eq!(s.selected_network_info().unwrap().name, "shop_default");
+        s.apply(Event::Networks(Ok(crate::testutil::sample_networks())), 1.0);
+        assert_eq!(s.selected_network.as_deref(), Some("shop_default"));
+        s.toggle_network("shop_default");
+        assert!(s.selected_network.is_none());
+        s.toggle_network("backend");
+        s.apply(Event::Networks(Ok(vec![])), 2.0);
+        assert!(s.selected_network.is_none(), "vanished network is deselected");
     }
 
     #[test]

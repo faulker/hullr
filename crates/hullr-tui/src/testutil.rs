@@ -33,6 +33,37 @@ pub fn container(name: &str, state: ContainerState) -> ContainerInfo {
     }
 }
 
+/// A sandbox network with one running lease, one DNS record and counters.
+pub fn network(name: &str) -> NetworkInfo {
+    NetworkInfo {
+        name: name.into(),
+        subnet: "10.89.0.0/16".into(),
+        running: true,
+        gateway: "10.89.0.1".into(),
+        dns: true,
+        upstreams: vec!["1.1.1.1".into()],
+        search: vec!["lab.test".into()],
+        containers: vec![
+            NetworkMember {
+                id: "a1".into(),
+                name: "api".into(),
+                ip: Some("10.89.0.7".into()),
+                running: true,
+                hostname: "api-host".into(),
+                aliases: vec!["backend".into()],
+                dns: vec!["9.9.9.9".into()],
+            },
+            NetworkMember { id: "b2".into(), name: "db".into(), ip: Some("10.89.0.8".into()), ..Default::default() },
+        ],
+        records: vec![
+            DnsRecord { name: "api".into(), ip: "10.89.0.7".into(), container: "api".into(), kind: DnsRecordKind::Name },
+            DnsRecord { name: "backend".into(), ip: "10.89.0.7".into(), container: "api".into(), kind: DnsRecordKind::Alias },
+        ],
+        stats: Some(DnsStats { answered: 12, forwarded: 5, failed: 1 }),
+        ..Default::default()
+    }
+}
+
 pub fn image(tag: &str) -> ImageInfo {
     ImageInfo {
         id: format!("sha256:{:0<64}", tag.len()),

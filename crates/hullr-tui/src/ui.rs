@@ -2,7 +2,7 @@
 
 use crate::state::{App, Modal, Tab};
 use crate::theme;
-use crate::views::{compose, containers, images, modals, system, volumes};
+use crate::views::{compose, containers, images, modals, networks, system, volumes};
 use ratatui::{
     layout::{Constraint, Layout, Rect},
     text::{Line, Span},
@@ -31,8 +31,9 @@ pub fn draw(f: &mut Frame, app: &App) {
     f.render_widget(Block::new().style(theme::base()), area);
     let (tabs, body, status_area) = regions(area);
 
-    let fullscreen = matches!(app.modal, Modal::Detail);
-    if fullscreen {
+    if matches!(app.modal, Modal::NetDetail) {
+        networks::draw_detail(f, body, app);
+    } else if matches!(app.modal, Modal::Detail) {
         crate::views::detail::draw(f, body, app);
     } else {
         draw_tabs(f, tabs, app);
@@ -41,6 +42,7 @@ pub fn draw(f: &mut Frame, app: &App) {
             Tab::Images => images::draw(f, body, app),
             Tab::Volumes => volumes::draw(f, body, app),
             Tab::Compose => compose::draw(f, body, app),
+            Tab::Networks => networks::draw(f, body, app),
             Tab::System => system::draw(f, body, app),
         }
     }
@@ -57,6 +59,7 @@ fn draw_tabs(f: &mut Frame, area: Rect, app: &App) {
             Tab::Images if app.loaded[1] => format!(" {}", app.images.len()),
             Tab::Volumes if app.loaded[2] => format!(" {}", app.volumes.len()),
             Tab::Compose if app.loaded[3] => format!(" {}", app.projects.len()),
+            Tab::Networks if app.loaded[4] => format!(" {}", app.networks.len()),
             _ => String::new(),
         };
         let style = if t == app.tab { theme::primary() } else { theme::muted() };
@@ -96,7 +99,7 @@ mod tests {
     #[test]
     fn system_tab_shows_update_panel() {
         let mut app = populated();
-        app.update(Msg::Key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('5'))));
+        app.update(Msg::Key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('6'))));
         let s = render(&app, 130, 30);
         assert!(s.contains("Update") && s.contains("checking GitHub"), "{s}");
         app.update(Msg::UpdateChecked(Ok(Some(hullr_update::Release {
@@ -172,6 +175,7 @@ mod tests {
             subnet: "10.89.0.0/16".into(),
             running: true,
             containers: vec![],
+            ..Default::default()
         }])));
         app.detail_tab = crate::detail::DetailTab::Network;
         let s = render(&app, 130, 40);
@@ -305,7 +309,7 @@ mod tests {
         }])));
         let s = render(&app, 120, 24);
         assert!(s.contains("shop") && s.contains("1/1 running") && s.contains("web"), "{s}");
-        app.update(key('5'));
+        app.update(key('6'));
         let s = render(&app, 120, 24);
         assert!(s.contains("Warnings") && s.contains("no cgroup delegation") && s.contains("in-process") && s.contains("linux/amd64"), "{s}");
     }
@@ -334,7 +338,7 @@ mod tests {
         app.log_prefs.timestamps = true;
         app.log_prefs.search = "xx".into();
         for (w, h) in [(1, 1), (10, 3), (30, 8), (60, 12), (200, 60)] {
-            for t in ['1', '2', '3', '4', '5'] {
+            for t in ['1', '2', '3', '4', '5', '6'] {
                 app.update(key(t));
                 render(&app, w, h);
             }
@@ -399,5 +403,77 @@ mod tests {
         fn into_msg(self) -> Msg {
             Msg::Key(self)
         }
+    }
+
+    /// An app on the Networks tab with one network loaded.
+    fn networks_app() -> App {
+        let mut app = populated();
+        app.update(Msg::Networks(Ok(vec![network("shop")])));
+        app.update(key('5'));
+        app
+    }
+
+    #[test]
+    fn networks_tab_lists_gateway_and_dns_state() {
+        let app = networks_app();
+        assert_eq!(app.tab, crate::state::Tab::Networks);
+        let s = render(&app, 130, 30);
+        assert!(s.contains("shop") && s.contains("10.89.0.0/16") && s.contains("10.89.0.1"), "{s}");
+        assert!(s.contains("Members") && s.contains("on"), "{s}");
+        let mut n = network("lab");
+        n.dns = false;
+        n.running = false;
+        n.internal = true;
+        let mut app = networks_app();
+        app.update(Msg::Networks(Ok(vec![n])));
+        let s = render(&app, 130, 30);
+        assert!(s.contains("stopped") && s.contains("internal"), "{s}");
+    }
+
+    #[test]
+    fn network_detail_shows_leases_then_dns() {
+        let mut app = networks_app();
+        app.update(key('l'));
+        assert_eq!(app.modal, Modal::NetDetail);
+        let s = render(&app, 130, 30);
+        assert!(s.contains("10.89.0.7") && s.contains("api-host") && s.contains("backend"), "{s}");
+        assert!(s.contains("9.9.9.9") && s.contains("running") && s.contains("stopped"), "{s}");
+        app.update(key(']'));
+        let s = render(&app, 130, 30);
+        assert!(s.contains("1.1.1.1") && s.contains("lab.test"), "{s}");
+        assert!(s.contains("12 answered, 5 forwarded, 1 failed"), "{s}");
+        assert!(s.contains("alias") && s.contains("backend"), "{s}");
+        app.update(key('['));
+        assert!(render(&app, 130, 30).contains("api-host"));
+        app.update(Msg::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+        assert_eq!(app.modal, Modal::None);
+    }
+
+    #[test]
+    fn dns_tab_without_upstreams_says_host_resolvers() {
+        let mut n = network("shop");
+        n.upstreams.clear();
+        n.stats = None;
+        let mut app = networks_app();
+        app.update(Msg::Networks(Ok(vec![n])));
+        app.update(key('l'));
+        app.update(key(']'));
+        let s = render(&app, 130, 30);
+        assert!(s.contains("host resolvers") && s.contains("no counters yet"), "{s}");
+    }
+
+    #[test]
+    fn container_network_tab_shows_dns_settings_and_aliases() {
+        let mut app = populated();
+        let mut c = container("api", ContainerState::Running);
+        c.spec.network = hullr_core::NetworkMode::Sandbox("shop".into());
+        c.spec.dns = vec!["9.9.9.9".into()];
+        c.spec.dns_search = vec!["lab.test".into()];
+        c.spec.dns_options = vec!["ndots:2".into()];
+        c.spec.aliases = vec!["backend".into()];
+        app.update(Msg::Containers(Ok(vec![c])));
+        app.detail_tab = crate::detail::DetailTab::Network;
+        let s = render(&app, 130, 40);
+        assert!(s.contains("9.9.9.9") && s.contains("lab.test") && s.contains("ndots:2") && s.contains("backend"), "{s}");
     }
 }

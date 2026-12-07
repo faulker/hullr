@@ -18,6 +18,7 @@ Lean Docker replacement in Rust for macOS and Linux. Cargo workspace under `crat
 - No in-memory state that matters: container records, runtime state (owned by each shim), events and images are all files under the data root, written atomically, so several hullr processes can share it.
 - `hullr_runtime::hidden_entry()` must run first in `main` (re-exec helpers: `__shim`, `__init`, `__exec`, `__sandbox`). The CLI also dispatches `__vm` and `__guest-agent` to `hullr-vm`.
 - macOS never runs the engine locally; it always goes through the VM's socket.
+- Name resolution: each sandbox holder runs an embedded DNS server fed by engine-written files. Details: `docs/networking.md`.
 - Self-update (`hullr-update`) is host-local and the one thing front ends call outside `Api`. Its archive names must match `.github/workflows/release.yml`.
 - Keep it lean: no heavy runtime deps (no youki, no oci-client). Prefer small hand-written modules.
 - UI follows shadcn/ui (neutral). Colors live only in each front end's `theme.rs`; build views from `widgets.rs` (button variants, card, table, dialog) rather than raw styles.

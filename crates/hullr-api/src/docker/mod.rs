@@ -335,9 +335,52 @@ async fn route(d: &Arc<Docker>, h: &Head, body: &[u8], rd: &mut Rd, wr: &mut Wr)
             Ok(Out::Empty(204))
         }
 
-        // ---- networks (read-only; hullr has no user networks) ----
-        ("GET", ["networks"]) => Ok(Out::Json(200, Value::Array(["bridge", "host", "none"].iter().map(|n| network(n)).collect()))),
-        ("GET", ["networks", name]) if ["bridge", "host", "none"].contains(name) => Ok(Out::Json(200, network(name))),
+        // ---- networks (built-in bridge/host/none plus user-defined ones; the id is the name) ----
+        ("GET", ["networks"]) => {
+            let mut list: Vec<Value> = ["bridge", "host", "none"].iter().map(|n| cv::builtin_network(n)).collect();
+            // A backend without sandbox networks still lists the built-ins.
+            match api.list_networks().await {
+                Ok(nets) => list.extend(nets.iter().map(cv::network)),
+                Err(Error::Unsupported(_)) => {}
+                Err(e) => return Err(e),
+            }
+            Ok(Out::Json(200, Value::Array(list)))
+        }
+        ("POST", ["networks", "create"]) => {
+            let b = json_body(body)?;
+            let cfg = cv::network_from_create(&b)?;
+            let exists = cv::is_builtin_network(&cfg.name)
+                || (b.get("CheckDuplicate").and_then(|v| v.as_bool()).unwrap_or(false)
+                    && api.list_networks().await?.iter().any(|n| n.name == cfg.name && n.configured));
+            if exists {
+                return Err(Error::Conflict(format!("network with name {} already exists", cfg.name)));
+            }
+            let n = api.create_network(cfg).await?;
+            Ok(Out::Json(201, json!({ "Id": n.name, "Warning": "" })))
+        }
+        ("POST", ["networks", "prune"]) => {
+            let deleted = api.prune_networks().await?;
+            Ok(Out::Json(200, json!({ "NetworksDeleted": deleted })))
+        }
+        ("GET", ["networks", name]) if cv::is_builtin_network(name) => Ok(Out::Json(200, cv::builtin_network(name))),
+        ("GET", ["networks", name]) => Ok(Out::Json(200, cv::network(&api.inspect_network(name).await?))),
+        ("DELETE", ["networks", name]) => {
+            if cv::is_builtin_network(name) {
+                return Err(Error::Conflict(format!("{name} is a pre-defined network and cannot be removed")));
+            }
+            api.remove_network(name, false).await?;
+            Ok(Out::Empty(204))
+        }
+        ("POST", ["networks", name, "connect"]) => {
+            api.connect_network(cv::network_connect(name, &json_body(body)?)?).await?;
+            Ok(Out::Empty(200))
+        }
+        ("POST", ["networks", name, "disconnect"]) => {
+            let b = json_body(body)?;
+            let c = b.get("Container").and_then(|v| v.as_str()).ok_or_else(|| Error::Invalid("Container is required".into()))?;
+            api.disconnect_network(name, c).await?;
+            Ok(Out::Empty(200))
+        }
 
         // ---- build ----
         ("POST", ["build"]) => build(d, h, rd, wr).await,
@@ -347,19 +390,6 @@ async fn route(d: &Arc<Docker>, h: &Head, body: &[u8], rd: &mut Rd, wr: &mut Wr)
         }
         _ => not_found(),
     }
-}
-
-/// A fixed network entry for tools that list networks.
-fn network(name: &str) -> Value {
-    let driver = match name {
-        "none" => "null",
-        other => other,
-    };
-    json!({
-        "Name": name, "Id": name, "Created": cv::ZERO_TIME, "Scope": "local", "Driver": driver,
-        "EnableIPv6": false, "Internal": false, "Attachable": false, "Ingress": false,
-        "IPAM": { "Driver": "default", "Config": [] }, "Containers": {}, "Options": {}, "Labels": {},
-    })
 }
 
 /// `GET /system/df`.

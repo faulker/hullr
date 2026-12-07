@@ -67,9 +67,13 @@ async fn up_inner(engine: &Engine, opts: ComposeOptions, progress: ProgressFn) -
     // One sandbox per network (the project's `default` one, its other
     // networks, and external ones shared with other projects): every
     // service gets its own netns with a link onto each bridge it joins and
-    // reaches its peers by name (their addresses in /etc/hosts).
+    // reaches its peers by name through the network's DNS server.
+    for cfg in project.network_configs() {
+        crate::netconfig::save(&engine.paths, &cfg)?;
+    }
+    let recs = crate::records::list(&engine.paths)?;
     for (net, _) in project.used_networks() {
-        engine.runtime.ensure_sandbox(&net)?;
+        crate::networks::ensure(engine, &net, &recs)?;
     }
 
     for svc in &order {
@@ -196,6 +200,7 @@ pub async fn down(engine: &Engine, opts: ComposeOptions, progress: ProgressFn) -
     }
     for n in &owned {
         let _ = engine.runtime.remove_sandbox(n);
+        crate::netconfig::delete(&engine.paths, n)?;
     }
     if opts.remove_volumes {
         for v in volumes::list(&engine.paths)? {

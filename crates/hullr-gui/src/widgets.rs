@@ -322,6 +322,13 @@ fn page_icon(painter: &egui::Painter, rect: Rect, page: Page, st: Stroke) {
             line(&[(2.0, 3.5), (2.0, 12.5)]);
             line(&[(14.0, 3.5), (14.0, 12.5)]);
         }
+        Page::Networks => {
+            for (x, y) in [(8.0, 3.0), (3.0, 12.5), (13.0, 12.5)] {
+                painter.circle_stroke(at(x, y), 1.9, st);
+            }
+            line(&[(8.0, 4.9), (8.0, 8.0), (3.0, 8.0), (3.0, 10.6)]);
+            line(&[(8.0, 8.0), (13.0, 8.0), (13.0, 10.6)]);
+        }
         Page::Compose => {
             square(5.5, 1.0, 5.0, 4.5);
             square(1.0, 10.5, 5.0, 4.5);

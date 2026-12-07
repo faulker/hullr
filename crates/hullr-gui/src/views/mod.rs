@@ -5,6 +5,7 @@ pub mod containers;
 pub mod dialogs;
 pub mod images;
 pub mod system;
+pub mod networks;
 pub mod volumes;
 
 use crate::state::Level;
@@ -38,6 +39,7 @@ mod tests {
         st.apply(Event::Containers(Ok(vec![container("web", ContainerState::Running), container("db", ContainerState::Exited)])), 0.0);
         st.apply(Event::Images(Ok(vec![image("docker.io/library/nginx:latest")])), 0.0);
         st.apply(Event::Volumes(Ok(vec![volume("pgdata")])), 0.0);
+        st.apply(Event::Networks(Ok(sample_networks())), 0.0);
         st.apply(
             Event::Compose(Ok(vec![hullr_core::ComposeStatus {
                 project: "shop".into(),
@@ -98,6 +100,7 @@ mod tests {
                 Page::Containers => containers::show(ui, st, be),
                 Page::Images => images::show(ui, st, be),
                 Page::Volumes => volumes::show(ui, st, be),
+                Page::Networks => networks::show(ui, st, be),
                 Page::Compose => compose::show(ui, st, be),
                 Page::System => system::show(ui, st, be),
             });
@@ -111,6 +114,16 @@ mod tests {
         let mut st = populated();
         for p in Page::ALL {
             page(&mut st, &be, p);
+        }
+    }
+
+    #[test]
+    fn network_detail_draws() {
+        let (be, _rt) = backend();
+        let mut st = populated();
+        for name in ["shop_default", "backend"] {
+            st.selected_network = Some(name.into());
+            page(&mut st, &be, Page::Networks);
         }
     }
 
@@ -129,6 +142,7 @@ mod tests {
         st.apply(Event::Containers(Ok(vec![])), 0.0);
         st.apply(Event::Images(Ok(vec![])), 0.0);
         st.apply(Event::Volumes(Ok(vec![])), 0.0);
+        st.apply(Event::Networks(Ok(vec![])), 0.0);
         st.apply(Event::Compose(Ok(vec![])), 0.0);
         for p in Page::ALL {
             page(&mut st, &be, p);

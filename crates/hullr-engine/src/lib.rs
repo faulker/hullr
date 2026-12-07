@@ -13,6 +13,7 @@ mod health;
 mod lock;
 mod logs;
 mod names;
+mod netconfig;
 mod networks;
 mod records;
 mod resolve;
@@ -236,8 +237,11 @@ impl Api for Engine {
         if self.is_running(&r.id) {
             return Ok(());
         }
-        for (net, _) in r.spec.sandbox_networks() {
-            self.runtime.ensure_sandbox(&net)?;
+        {
+            let recs = records::list(&self.paths)?;
+            for (net, _) in r.spec.sandbox_networks() {
+                networks::ensure(self, &net, &recs)?;
+            }
         }
         // Bring /etc/hosts up to date (a restart heals a stale one).
         {
@@ -417,10 +421,35 @@ impl Api for Engine {
     }
 
     async fn inspect_network(&self, name: &str) -> Result<NetworkInfo> {
-        networks::list(self)?
-            .into_iter()
-            .find(|n| n.name == name)
-            .ok_or_else(|| Error::NotFound(format!("no such network: {name}")))
+        netconfig::inspect(self, name)
+    }
+
+    async fn create_network(&self, cfg: hullr_core::NetworkConfig) -> Result<NetworkInfo> {
+        netconfig::create(self, cfg)
+    }
+
+    async fn remove_network(&self, name: &str, force: bool) -> Result<()> {
+        netconfig::remove(self, name, force)
+    }
+
+    async fn prune_networks(&self) -> Result<Vec<String>> {
+        netconfig::prune(self)
+    }
+
+    async fn connect_network(&self, req: hullr_core::NetworkConnect) -> Result<()> {
+        netconfig::connect(self, req)
+    }
+
+    async fn disconnect_network(&self, network: &str, container: &str) -> Result<()> {
+        netconfig::disconnect(self, network, container)
+    }
+
+    async fn network_defaults(&self) -> Result<hullr_core::NetworkDefaults> {
+        netconfig::defaults(&self.paths)
+    }
+
+    async fn set_network_defaults(&self, d: hullr_core::NetworkDefaults) -> Result<hullr_core::NetworkDefaults> {
+        netconfig::set_defaults(self, d)
     }
 
     async fn list_volumes(&self) -> Result<Vec<VolumeInfo>> {
