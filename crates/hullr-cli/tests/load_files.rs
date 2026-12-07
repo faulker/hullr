@@ -61,8 +61,11 @@ impl Api for Fake {
         if let Some(f) = ssh {
             // Act like a step that talks to its agent.
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            // Take the stream in its own statement: a guard held across
+            // `notified()` would block `build_ssh` from filling the slot.
             let mut s = loop {
-                match self.1.lock().await.take() {
+                let taken = self.1.lock().await.take();
+                match taken {
                     Some(s) => break s,
                     None => self.2.notified().await,
                 }
