@@ -49,7 +49,11 @@ async fn run_foreground(paths: &Paths, g: &Global, listen: Vec<String>) -> Resul
     };
     let engine = hullr_engine::Engine::open(paths.clone(), exe(), "daemon")?;
     hullr_core::paths::write_atomic(&paths.daemon_pid(), std::process::id().to_string().as_bytes())?;
-    engine.restore_restart_policies().await;
+    // In the background: restores retry with backoff and must not hold up the socket.
+    {
+        let engine = engine.clone();
+        tokio::spawn(async move { engine.restore_restart_policies().await });
+    }
     tokio::spawn(hullr_engine::health_loop(engine.clone()));
     let api: Arc<dyn hullr_core::Api> = engine;
     let mut tasks = Vec::new();

@@ -175,21 +175,64 @@ impl Engine {
         Ok(())
     }
 
-    /// Restart containers whose restart policy says they should be running
+    /// Start containers whose restart policy says they should be running
     /// but whose shim is gone (e.g. after a reboot). Used by the daemon.
+    /// Goes through `start_container` so their networks are brought up
+    /// first, and retries failures a few times (a peer they join may come
+    /// up later in the same pass).
     pub async fn restore_restart_policies(&self) {
-        for r in records::list(&self.paths).unwrap_or_default() {
-            let wants = matches!(r.spec.restart, RestartPolicy::Always | RestartPolicy::UnlessStopped);
-            if !wants {
-                continue;
+        const ATTEMPTS: u32 = 5;
+        let recs = match records::list(&self.paths) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("hullr: restore: list containers: {e}");
+                return;
             }
-            if let Ok(st) = self.runtime.state(&r.id) {
-                if st.status == Status::Exited && !st.stopped_by_user {
-                    let _ = self.runtime.start(&r.id, false).await;
+        };
+        let with_state: Vec<_> = recs.into_iter().filter_map(|r| Some((self.runtime.state(&r.id).ok()?, r))).collect();
+        let mut pending = boot_starts(&with_state);
+        for attempt in 1..=ATTEMPTS {
+            let mut failed = Vec::new();
+            for (id, name) in pending {
+                if let Err(e) = self.start_container(&id, false).await {
+                    failed.push((id, name, e));
                 }
+            }
+            if failed.is_empty() {
+                return;
+            }
+            for (_, name, e) in &failed {
+                let next = if attempt < ATTEMPTS { ", retrying" } else { ", giving up" };
+                eprintln!("hullr: restore {name} (attempt {attempt}/{ATTEMPTS}): {e}{next}");
+            }
+            pending = failed.into_iter().map(|(id, name, _)| (id, name)).collect();
+            if attempt < ATTEMPTS {
+                tokio::time::sleep(std::time::Duration::from_secs(2 * attempt as u64)).await;
             }
         }
     }
+}
+
+/// The containers to start when the daemon comes up, as (id, name) in start
+/// order. `always` brings a container back even after a user stop (as
+/// Docker does on daemon start); `unless-stopped` only when it was not
+/// stopped by the user. Containers that share another container's network
+/// namespace start after the rest.
+fn boot_starts(list: &[(hullr_runtime::RuntimeState, Record)]) -> Vec<(String, String)> {
+    let mut out: Vec<&Record> = list
+        .iter()
+        .filter(|(st, r)| {
+            st.status == Status::Exited
+                && match r.spec.restart {
+                    RestartPolicy::Always => true,
+                    RestartPolicy::UnlessStopped => !st.stopped_by_user,
+                    _ => false,
+                }
+        })
+        .map(|(_, r)| r)
+        .collect();
+    out.sort_by_key(|r| (matches!(r.spec.network, NetworkMode::Container(_)), r.created));
+    out.into_iter().map(|r| (r.id.clone(), r.name.clone())).collect()
 }
 
 #[async_trait::async_trait]
@@ -638,6 +681,42 @@ mod tests {
 
     fn engine(dir: &std::path::Path) -> Arc<Engine> {
         Engine::open(Paths::new(dir), "hullr".into(), "test").unwrap()
+    }
+
+    fn exited(by_user: bool) -> hullr_runtime::RuntimeState {
+        hullr_runtime::RuntimeState {
+            status: Status::Exited,
+            pid: None,
+            exit_code: Some(137),
+            started_at: None,
+            finished_at: None,
+            restart_count: 0,
+            stopped_by_user: by_user,
+        }
+    }
+
+    #[test]
+    fn boot_starts_follows_restart_policy() {
+        let rec = |id: &str, p: RestartPolicy, created: i64, net: NetworkMode| {
+            let mut r = record(id, id);
+            r.spec.restart = p;
+            r.spec.network = net;
+            r.created = created;
+            r
+        };
+        let sb = || NetworkMode::Sandbox("proj".into());
+        let running = hullr_runtime::RuntimeState { status: Status::Running, ..exited(false) };
+        let list = vec![
+            (exited(false), rec("joiner", RestartPolicy::Always, 1, NetworkMode::Container("web".into()))),
+            (exited(false), rec("web", RestartPolicy::UnlessStopped, 3, sb())),
+            (exited(true), rec("stopped", RestartPolicy::UnlessStopped, 2, sb())),
+            (exited(true), rec("always", RestartPolicy::Always, 2, sb())),
+            (exited(false), rec("no", RestartPolicy::No, 2, sb())),
+            (exited(false), rec("fail", RestartPolicy::OnFailure(3), 2, sb())),
+            (running, rec("up", RestartPolicy::Always, 2, sb())),
+        ];
+        let ids: Vec<_> = boot_starts(&list).into_iter().map(|(id, _)| id).collect();
+        assert_eq!(ids, ["always", "web", "joiner"]);
     }
 
     #[tokio::test]

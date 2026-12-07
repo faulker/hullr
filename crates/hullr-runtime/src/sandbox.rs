@@ -22,6 +22,7 @@
 use crate::util::{read_line, rt_err, write_all_fd};
 use hullr_core::Result;
 use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -33,8 +34,30 @@ const BRIDGE_MARKER: &str = "bridge";
 const SUBNET_FILE: &str = "subnet";
 
 pub fn holder_pid(dir: &Path) -> Option<u32> {
-    let pid: u32 = std::fs::read_to_string(dir.join("holder.pid")).ok()?.trim().parse().ok()?;
-    crate::state::is_pid_alive(pid).then_some(pid)
+    sandbox_pid(dir, "holder.pid")
+}
+
+/// The pid in `dir/<file>` if it is a live `__sandbox` process for this
+/// sandbox. Pid files survive a reboot, and their pids may by then belong
+/// to unrelated processes.
+fn sandbox_pid(dir: &Path, file: &str) -> Option<u32> {
+    let pid: u32 = std::fs::read_to_string(dir.join(file)).ok()?.trim().parse().ok()?;
+    if !crate::state::is_pid_alive(pid) {
+        return None;
+    }
+    let cmd = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    is_sandbox_cmdline(&cmd, dir).then_some(pid)
+}
+
+/// Whether a NUL-separated `/proc/<pid>/cmdline` is `... __sandbox <dir>`
+/// (the holder is forked without exec, so it shares the cmdline). Only the
+/// last path component is compared, so a differently spelled root still
+/// matches.
+fn is_sandbox_cmdline(cmd: &[u8], dir: &Path) -> bool {
+    let args: Vec<&[u8]> = cmd.split(|b| *b == 0).filter(|a| !a.is_empty()).collect();
+    let Some(name) = dir.file_name() else { return false };
+    let Some(i) = args.iter().position(|a| *a == b"__sandbox") else { return false };
+    args.get(i + 1).is_some_and(|d| Path::new(std::ffi::OsStr::from_bytes(d)).file_name() == Some(name))
 }
 
 /// The subnet's second octet of the sandbox at `dir`.
@@ -239,11 +262,7 @@ fn lock(path: &Path) -> Result<std::fs::File> {
 }
 
 fn sup_alive(dir: &Path) -> bool {
-    std::fs::read_to_string(dir.join("sandbox.pid"))
-        .ok()
-        .and_then(|s| s.trim().parse().ok())
-        .map(crate::state::is_pid_alive)
-        .unwrap_or(false)
+    sandbox_pid(dir, "sandbox.pid").is_some()
 }
 
 pub fn remove(dir: &Path) -> Result<()> {
@@ -289,6 +308,22 @@ pub fn dir_for(sandboxes: &Path, name: &str) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sandbox_cmdline_must_name_this_sandbox() {
+        let dir = Path::new("/var/lib/hullr/sandboxes/proj");
+        assert!(is_sandbox_cmdline(b"/usr/bin/hullr\0__sandbox\0/var/lib/hullr/sandboxes/proj\0", dir));
+        assert!(is_sandbox_cmdline(b"hullr\0__sandbox\0/other/root/sandboxes/proj", dir));
+        // A pid reused after a reboot by something else, or another sandbox.
+        assert!(!is_sandbox_cmdline(b"/usr/sbin/sshd\0-D\0", dir));
+        assert!(!is_sandbox_cmdline(b"hullr\0__sandbox\0/var/lib/hullr/sandboxes/other\0", dir));
+        assert!(!is_sandbox_cmdline(b"hullr\0__shim\0/var/lib/hullr/sandboxes/proj\0", dir));
+        // A missing pid file, or one naming a dead pid, is no holder.
+        let td = tempfile::tempdir().unwrap();
+        assert_eq!(holder_pid(td.path()), None);
+        std::fs::write(td.path().join("holder.pid"), "4194303").unwrap();
+        assert_eq!(holder_pid(td.path()), None);
+    }
 
     #[test]
     fn subnets_are_unique_and_default_to_the_first() {

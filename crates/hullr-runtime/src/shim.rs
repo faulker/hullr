@@ -418,10 +418,6 @@ impl Shim {
     }
 
     fn plan_net(&self) -> Result<(NetPlan, Option<net::UserNet>), String> {
-        let alive_pid = |p: &Path| -> Option<u32> {
-            let pid: u32 = std::fs::read_to_string(p).ok()?.trim().parse().ok()?;
-            state::is_pid_alive(pid).then_some(pid)
-        };
         Ok(match &self.spec.network {
             NetworkMode::Host => (NetPlan::Host, None),
             NetworkMode::None => (NetPlan::New, None),
@@ -439,7 +435,7 @@ impl Shim {
                 let mut links = Vec::new();
                 for (name, ip) in nets {
                     let dir = self.sandboxes.join(name);
-                    let holder = alive_pid(&dir.join("holder.pid"))
+                    let holder = crate::sandbox::holder_pid(&dir)
                         .ok_or_else(|| format!("network sandbox {name} is not running"))?;
                     let ip = ip
                         .cloned()
