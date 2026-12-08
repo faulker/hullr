@@ -4,6 +4,11 @@ A lean, friendly container tool for macOS and Linux. It pulls images from Docker
 
 It works with or without a daemon. Every container is owned by a small shim process, so containers keep running after the command that started them exits. The daemon is optional and adds a shared API socket, healthchecks and restart-at-boot.
 
+## Requirements
+
+- **macOS:** nothing extra. Containers run in a bundled Linux VM that already includes `pasta`.
+- **Linux:** [passt](https://passt.top) (provides `pasta`) for container internet access and published ports, e.g. `sudo apt install passt` or `sudo dnf install passt`. [slirp4netns](https://github.com/rootless-containers/slirp4netns) also works as a fallback. The `tun` kernel module must be loaded and `/dev/net/tun` readable and writable by the user running hullr (usually mode `0666`). Without these, containers still start but only reach each other, and hullr prints `warning: no usable pasta/slirp4netns`.
+
 ## Quick start
 
 ```sh

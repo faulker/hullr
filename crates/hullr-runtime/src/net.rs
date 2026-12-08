@@ -180,6 +180,29 @@ impl Drop for NetHelper {
     }
 }
 
+/// Where the root-mode pasta netns bind mount goes for the container whose
+/// dir is `container_dir`. Distro AppArmor profiles for pasta (e.g.
+/// Debian's) only allow netns files under `/proc/<pid>/ns`, `/run/user/<uid>`
+/// and `/tmp`, so it cannot live in the data root.
+pub fn pasta_netns_file(container_dir: &Path) -> PathBuf {
+    let id = container_dir.file_name().unwrap_or_default();
+    Path::new("/tmp/hullr-netns").join(id)
+}
+
+/// Refuse a netns dir that another user could have planted in `/tmp`: it
+/// must be a real directory (not a symlink), owned by root and closed to
+/// everyone else, so nothing inside it can be swapped for a symlink.
+pub fn check_private_dir(meta: &std::fs::Metadata) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    if !meta.file_type().is_dir() {
+        return Err("not a directory (remove it and retry)".into());
+    }
+    if meta.uid() != 0 || meta.mode() & 0o077 != 0 {
+        return Err(format!("must be owned by root with mode 0700, is uid {} mode {:o} (remove it and retry)", meta.uid(), meta.mode() & 0o7777));
+    }
+    Ok(())
+}
+
 /// Attach user-mode networking to the netns of `pid`. `api_dir` is a
 /// directory for slirp4netns's API socket. Returns once ports are set up.
 #[cfg(target_os = "linux")]
@@ -194,7 +217,21 @@ pub fn attach(tool: &UserNet, pid: u32, ports: &[PortMapping], api_dir: &Path) -
             // bind-mounted netns file and keep it at uid 0 instead.
             let mut ns_file = None;
             if crate::util::euid() == 0 {
-                let f = api_dir.join("netns");
+                // Older versions kept the file in the container dir.
+                let old = api_dir.join("netns");
+                let _ = nix::mount::umount2(&old, nix::mount::MntFlags::MNT_DETACH);
+                let _ = std::fs::remove_file(&old);
+                let f = pasta_netns_file(api_dir);
+                if let Some(dir) = f.parent() {
+                    use std::os::unix::fs::DirBuilderExt;
+                    std::fs::DirBuilder::new()
+                        .recursive(true)
+                        .mode(0o700)
+                        .create(dir)
+                        .map_err(|e| format!("netns dir {}: {e}", dir.display()))?;
+                    let meta = std::fs::symlink_metadata(dir).map_err(|e| format!("netns dir {}: {e}", dir.display()))?;
+                    check_private_dir(&meta).map_err(|e| format!("netns dir {}: {e}", dir.display()))?;
+                }
                 let _ = nix::mount::umount2(&f, nix::mount::MntFlags::MNT_DETACH);
                 std::fs::write(&f, "").map_err(|e| format!("netns file: {e}"))?;
                 nix::mount::mount(
@@ -386,6 +423,28 @@ mod tests {
         assert_eq!(embedded, "options edns0\nsearch lan\nnameserver 10.89.0.1\n");
         let all = with_overrides(base, &["9.9.9.9".into()], &["a.test".into(), "b".into()], &["ndots:2".into()]);
         assert_eq!(all, "search a.test b\noptions ndots:2\nnameserver 9.9.9.9\n");
+    }
+
+    #[test]
+    fn pasta_netns_file_is_apparmor_readable() {
+        let f = pasta_netns_file(Path::new("/var/lib/hullr/containers/abc"));
+        assert_eq!(f, Path::new("/tmp/hullr-netns/abc"));
+    }
+
+    #[test]
+    fn private_dir_check_rejects_unsafe_dirs() {
+        use std::os::unix::fs::PermissionsExt;
+        let td = tempfile::tempdir().unwrap();
+        let dir = td.path().join("d");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let root = unsafe { libc::geteuid() } == 0;
+        assert_eq!(check_private_dir(&std::fs::symlink_metadata(&dir).unwrap()).is_ok(), root);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(check_private_dir(&std::fs::symlink_metadata(&dir).unwrap()).is_err());
+        let link = td.path().join("l");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        assert!(check_private_dir(&std::fs::symlink_metadata(&link).unwrap()).is_err());
     }
 
     #[test]
