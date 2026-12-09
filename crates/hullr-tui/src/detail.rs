@@ -71,6 +71,8 @@ pub struct Detail {
     pub logs: VecDeque<LogEntry>,
     /// Log entries scrolled up from the bottom; 0 means following.
     pub log_scroll: usize,
+    /// Columns panned right in the logs (ignored while wrapping).
+    pub log_hscroll: usize,
     /// Rows scrolled down from the top in the other tabs.
     pub scroll: usize,
     /// Last `ps` output (lines) or why it failed.
@@ -103,6 +105,11 @@ impl Detail {
             // Upper bound is applied at draw time, where the content height is known.
             self.scroll = (self.scroll as isize - delta).max(0) as usize;
         }
+    }
+
+    /// Pan the logs `delta` columns (positive is right), clamped to `0..=max`.
+    pub fn pan_by(&mut self, delta: isize, max: usize) {
+        self.log_hscroll = (self.log_hscroll as isize + delta).clamp(0, max as isize) as usize;
     }
 
     /// Jump to the oldest (`top`) or newest end of the active tab.
@@ -178,13 +185,26 @@ fn chunk(s: &str, width: usize) -> Vec<String> {
     chars.chunks(width).map(|c| c.iter().collect()).collect()
 }
 
+/// A log entry as displayed, with its timestamp prefix when enabled.
+fn display_text(e: &LogEntry, prefs: &LogPrefs) -> String {
+    if prefs.timestamps { format!("{}{}", ts_prefix(e.ts), e.text) } else { e.text.clone() }
+}
+
+/// Width in characters of the longest log entry as displayed.
+pub fn widest_log(logs: &VecDeque<LogEntry>, prefs: &LogPrefs) -> usize {
+    let prefix = if prefs.timestamps { logs.front().map_or(0, |e| ts_prefix(e.ts).chars().count()) } else { 0 };
+    logs.iter().map(|e| e.text.chars().count()).max().unwrap_or(0) + prefix
+}
+
 /// The rows to show in a log viewport `height` x `width`, bottom-anchored at
 /// the entry `scroll` lines up from the newest. With `wrap`, long entries
-/// take several rows; otherwise they are cut with an ellipsis.
+/// take several rows; otherwise they start `hscroll` columns in and are cut
+/// with an ellipsis.
 pub fn log_rows<'a>(
     logs: &'a VecDeque<LogEntry>,
     prefs: &LogPrefs,
     scroll: usize,
+    hscroll: usize,
     height: usize,
     width: usize,
 ) -> Vec<(&'a LogEntry, String)> {
@@ -194,8 +214,13 @@ pub fn log_rows<'a>(
     }
     let end = logs.len().saturating_sub(scroll);
     for e in logs.range(..end).rev() {
-        let text = if prefs.timestamps { format!("{}{}", ts_prefix(e.ts), e.text) } else { e.text.clone() };
-        let parts = if prefs.wrap { chunk(&text, width) } else { vec![crate::format::truncate(&text, width)] };
+        let text = display_text(e, prefs);
+        let parts = if prefs.wrap {
+            chunk(&text, width)
+        } else {
+            let panned: String = text.chars().skip(hscroll).collect();
+            vec![crate::format::truncate(&panned, width)]
+        };
         for p in parts.into_iter().rev() {
             rows.push_front((e, p));
             if rows.len() == height {
@@ -229,10 +254,10 @@ mod tests {
     fn viewport_is_bottom_anchored_and_scrolls() {
         let l = logs(10);
         let p = LogPrefs::default();
-        assert_eq!(texts(&log_rows(&l, &p, 0, 3, 80)), ["line 7", "line 8", "line 9"]);
-        assert_eq!(texts(&log_rows(&l, &p, 2, 3, 80)), ["line 5", "line 6", "line 7"]);
-        assert_eq!(texts(&log_rows(&l, &p, 9, 3, 80)), ["line 0"]);
-        assert!(log_rows(&l, &p, 0, 0, 80).is_empty());
+        assert_eq!(texts(&log_rows(&l, &p, 0, 0, 3, 80)), ["line 7", "line 8", "line 9"]);
+        assert_eq!(texts(&log_rows(&l, &p, 2, 0, 3, 80)), ["line 5", "line 6", "line 7"]);
+        assert_eq!(texts(&log_rows(&l, &p, 9, 0, 3, 80)), ["line 0"]);
+        assert!(log_rows(&l, &p, 0, 0, 0, 80).is_empty());
     }
 
     #[test]
@@ -240,18 +265,38 @@ mod tests {
         let mut l = logs(1);
         l.push_back(LogEntry { ts: 0, stderr: false, text: "abcdefghij".into() });
         let mut p = LogPrefs::default();
-        assert_eq!(texts(&log_rows(&l, &p, 0, 5, 4)), ["lin\u{2026}", "abc\u{2026}"]);
+        assert_eq!(texts(&log_rows(&l, &p, 0, 0, 5, 4)), ["lin\u{2026}", "abc\u{2026}"]);
         p.wrap = true;
-        assert_eq!(texts(&log_rows(&l, &p, 0, 5, 4)), ["line", " 0", "abcd", "efgh", "ij"]);
+        assert_eq!(texts(&log_rows(&l, &p, 0, 0, 5, 4)), ["line", " 0", "abcd", "efgh", "ij"]);
         // Too tall: the top of the oldest visible entry is dropped.
-        assert_eq!(texts(&log_rows(&l, &p, 0, 3, 4)), ["abcd", "efgh", "ij"]);
+        assert_eq!(texts(&log_rows(&l, &p, 0, 0, 3, 4)), ["abcd", "efgh", "ij"]);
+    }
+
+    #[test]
+    fn hscroll_pans_unwrapped_lines_only() {
+        let l: VecDeque<_> = [LogEntry { ts: 0, stderr: false, text: "abcdefghij".into() }].into();
+        let mut p = LogPrefs::default();
+        assert_eq!(texts(&log_rows(&l, &p, 0, 6, 1, 80)), ["ghij"]);
+        assert_eq!(texts(&log_rows(&l, &p, 0, 3, 1, 4)), ["def\u{2026}"]);
+        p.wrap = true;
+        assert_eq!(texts(&log_rows(&l, &p, 0, 6, 3, 4)), ["abcd", "efgh", "ij"]);
+        assert_eq!(widest_log(&l, &LogPrefs::default()), 10);
+    }
+
+    #[test]
+    fn pan_clamps_to_range() {
+        let mut d = Detail::default();
+        d.pan_by(20, 12);
+        assert_eq!(d.log_hscroll, 12);
+        d.pan_by(-50, 12);
+        assert_eq!(d.log_hscroll, 0);
     }
 
     #[test]
     fn timestamps_prefix_lines() {
         let l: VecDeque<_> = [LogEntry { ts: 1_700_000_000_123, stderr: false, text: "hi".into() }].into();
         let p = LogPrefs { timestamps: true, ..Default::default() };
-        assert_eq!(texts(&log_rows(&l, &p, 0, 1, 80)), ["2023-11-14 22:13:20 hi"]);
+        assert_eq!(texts(&log_rows(&l, &p, 0, 0, 1, 80)), ["2023-11-14 22:13:20 hi"]);
     }
 
     #[test]

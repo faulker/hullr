@@ -2,7 +2,7 @@
 //! Network, Top), a one-line summary, then the active tab. The same drawing
 //! serves the side pane and the fullscreen view.
 
-use crate::detail::{log_rows, match_ranges, DetailTab};
+use crate::detail::{log_rows, match_ranges, widest_log, DetailTab};
 use crate::format::*;
 use crate::state::{App, Modal};
 use crate::theme;
@@ -66,6 +66,16 @@ pub fn max_scroll(app: &App) -> usize {
     lines.saturating_sub(content.height as usize)
 }
 
+/// How far the logs can pan right before the longest line's end reaches the
+/// right edge of the pane. Zero while wrapping.
+pub fn max_hscroll(app: &App) -> usize {
+    if app.log_prefs.wrap {
+        return 0;
+    }
+    let (_, _, content) = layout(pane_area(app));
+    widest_log(&app.detail.logs, &app.log_prefs).saturating_sub(content.width as usize)
+}
+
 pub fn draw(f: &mut Frame, area: Rect, app: &App) {
     let Some(c) = app.selected_container() else {
         let block = panel("Details");
@@ -112,6 +122,8 @@ fn draw_tabs(f: &mut Frame, area: Rect, app: &App) {
     let mut flags = vec![if app.detail.log_scroll == 0 { "following".to_string() } else { format!("+{}", app.detail.log_scroll) }];
     if p.wrap {
         flags.push("wrap".into());
+    } else if app.detail.log_hscroll > 0 {
+        flags.push(format!("\u{2192}{}", app.detail.log_hscroll));
     }
     if p.timestamps {
         flags.push("time".into());
@@ -149,7 +161,7 @@ fn draw_logs(f: &mut Frame, area: Rect, app: &App) {
         return;
     }
     let term = &app.log_prefs.search;
-    let lines: Vec<Line> = log_rows(&d.logs, &app.log_prefs, d.log_scroll, area.height as usize, area.width as usize)
+    let lines: Vec<Line> = log_rows(&d.logs, &app.log_prefs, d.log_scroll, d.log_hscroll, area.height as usize, area.width as usize)
         .into_iter()
         .map(|(e, text)| {
             let base = if e.stderr { theme::err() } else { theme::base() };

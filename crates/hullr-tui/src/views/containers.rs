@@ -16,7 +16,7 @@ use ratatui::{
 /// stacked otherwise. Shared with mouse hit testing.
 pub fn split(area: Rect) -> (Rect, Rect) {
     let chunks = if area.width >= 110 {
-        Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).split(area)
+        Layout::horizontal([Constraint::Percentage(35), Constraint::Percentage(65)]).split(area)
     } else {
         Layout::vertical([Constraint::Percentage(40), Constraint::Percentage(60)]).split(area)
     };
@@ -75,7 +75,7 @@ fn draw_list(f: &mut Frame, area: Rect, app: &App) {
     }
 
     // The id is in the detail pane too, so narrow lists give its space away.
-    let with_id = inner.width >= 96;
+    let with_id = inner.width >= 60;
     let rows: Vec<Row> = list
         .iter()
         .map(|c| {
@@ -83,9 +83,7 @@ fn draw_list(f: &mut Frame, area: Rect, app: &App) {
             let mut cells = vec![
                 Cell::from(Span::styled("\u{25cf}", color)),
                 Cell::from(truncate(&c.name, 40)),
-                Cell::from(Span::styled(truncate(short_ref(&c.image), 40), theme::muted())),
                 Cell::from(Span::styled(truncate(&c.status_text(app.now), 20), color)),
-                Cell::from(ports_summary(&c.spec.ports)),
             ];
             if with_id {
                 cells.push(Cell::from(Span::styled(c.short_id().to_string(), theme::muted())));
@@ -94,11 +92,11 @@ fn draw_list(f: &mut Frame, area: Rect, app: &App) {
         })
         .collect();
     let dot = Constraint::Length(1);
-    let (name, image, status, ports) = (Constraint::Fill(2), Constraint::Fill(2), Constraint::Length(20), Constraint::Length(14));
+    let (name, status) = (Constraint::Fill(1), Constraint::Length(20));
     let widget = if with_id {
-        table(rows, [dot, name, image, status, ports, Constraint::Length(12)], ["", "Name", "Image", "Status", "Ports", "ID"])
+        table(rows, [dot, name, status, Constraint::Length(12)], ["", "Name", "Status", "ID"])
     } else {
-        table(rows, [dot, name, image, status, ports], ["", "Name", "Image", "Status", "Ports"])
+        table(rows, [dot, name, status], ["", "Name", "Status"])
     };
     let mut state = TableState::default().with_selected(Some(app.sel[0]));
     f.render_stateful_widget(widget, inner, &mut state);

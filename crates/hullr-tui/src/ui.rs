@@ -117,9 +117,12 @@ mod tests {
     fn containers_table_renders_columns_and_status() {
         let app = populated();
         let s = render(&app, 130, 30);
-        for want in ["Containers", "Name", "Image", "Status", "Ports", "web", "db", "nginx:latest", "8080->80", "Exited (0)"] {
+        for want in ["Containers", "Name", "Status", "web", "db", "nginx:latest", "8080->80", "Exited (0)"] {
             assert!(s.contains(want), "missing {want:?} in:\n{s}");
         }
+        // Image and ports live in the detail pane, not the list.
+        let head = s.lines().find(|l| l.contains("Name")).unwrap();
+        assert!(!head.contains("Image") && !head.contains("Ports"), "{head}");
         assert!(s.contains("1 Containers 2"));
     }
 
@@ -214,6 +217,48 @@ mod tests {
         let b = buffer(&app, 100, 20);
         let hit = b.content.iter().any(|c| c.symbol() == "E" && c.bg == theme::WARNING);
         assert!(hit, "match is not highlighted");
+    }
+
+    #[test]
+    fn logs_pan_sideways() {
+        let mut app = populated();
+        app.size = (130, 30);
+        let id = app.selected_container().unwrap().id.clone();
+        let line = format!("start{}TAILEND", "-".repeat(200));
+        app.update(Msg::Log { id, ts: 0, stderr: false, line });
+        assert!(!render(&app, 130, 30).contains("TAILEND"));
+        for _ in 0..40 {
+            app.update(key('>'));
+        }
+        let s = render(&app, 130, 30);
+        assert!(s.contains("TAILEND") && !s.contains("start-"), "{s}");
+        assert!(s.contains("\u{2192}"), "{s}");
+        app.update(key('<'));
+        assert!(app.detail.log_hscroll > 0);
+        // Wrapping shows everything, so the pan resets.
+        app.update(key('w'));
+        assert_eq!(app.detail.log_hscroll, 0);
+        app.update(key('>'));
+        assert_eq!(app.detail.log_hscroll, 0);
+    }
+
+    #[test]
+    fn fullscreen_arrows_and_shift_wheel_pan_logs() {
+        use crossterm::event::{MouseEvent, MouseEventKind};
+        let mut app = populated();
+        app.size = (130, 30);
+        let id = app.selected_container().unwrap().id.clone();
+        app.update(Msg::Log { id, ts: 0, stderr: false, line: "y".repeat(400) });
+        app.update(key('l'));
+        app.update(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE).into_msg());
+        assert_eq!(app.detail.log_hscroll, 8);
+        app.update(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE).into_msg());
+        assert_eq!(app.detail.log_hscroll, 0);
+        let wheel = |kind| Msg::Mouse(MouseEvent { kind, column: 50, row: 10, modifiers: KeyModifiers::SHIFT });
+        app.update(wheel(MouseEventKind::ScrollDown));
+        assert_eq!(app.detail.log_hscroll, 8);
+        app.update(wheel(MouseEventKind::ScrollRight));
+        assert_eq!(app.detail.log_hscroll, 16);
     }
 
     #[test]
@@ -390,8 +435,10 @@ mod tests {
     #[test]
     fn id_column_only_when_wide() {
         let app = populated();
-        assert!(!render(&app, 130, 30).contains("Ports          ID"));
-        let wide = render(&app, 240, 30);
+        let narrow = render(&app, 150, 30);
+        let head = narrow.lines().find(|l| l.contains("Status")).unwrap();
+        assert!(!head.contains(" ID "), "{head}");
+        let wide = render(&app, 200, 30);
         let head = wide.lines().find(|l| l.contains("Status")).unwrap();
         assert!(head.contains(" ID "), "{head}");
     }

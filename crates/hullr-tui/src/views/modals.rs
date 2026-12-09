@@ -44,6 +44,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("[ / ]", "previous / next tab (Logs, Stats, Config, Env, Network, Top)"),
             ("PgUp / PgDn", "scroll (ctrl-u / ctrl-d and the mouse wheel too)"),
             ("w / t", "wrap long log lines / show timestamps"),
+            ("< / >", "pan long log lines left / right (shift+wheel too)"),
             ("l, Enter", "fullscreen"),
         ],
     ),
@@ -206,7 +207,7 @@ pub fn status_line(app: &App) -> Line<'static> {
     if matches!(app.modal, Modal::Detail) {
         let mut pairs = vec![("j/k", "scroll"), ("g/G", "top/bottom"), ("[ ]", "tab")];
         if app.detail_tab == DetailTab::Logs {
-            pairs.extend([("/", "search"), ("n/N", "next/prev"), ("w", "wrap"), ("t", "time")]);
+            pairs.extend([("/", "search"), ("n/N", "next/prev"), ("< >", "pan"), ("w", "wrap"), ("t", "time")]);
         }
         pairs.push(("Esc", "back"));
         return hints(&pairs);

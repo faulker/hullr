@@ -18,6 +18,8 @@ pub const TICKS_PER_REFRESH: u32 = 8;
 const LOG_PAGE: usize = 10;
 /// Rows moved per mouse wheel notch.
 const WHEEL_ROWS: usize = 3;
+/// Columns one pan step moves the logs sideways.
+const PAN_COLS: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -666,6 +668,15 @@ impl App {
         self.detail.scroll = self.detail.scroll.min(max);
     }
 
+    /// Pan the logs sideways by `steps` pan steps (positive is right). Only
+    /// on the Logs tab; a no-op while wrapping.
+    fn pan_logs(&mut self, steps: isize) {
+        if self.detail_tab == DetailTab::Logs {
+            let max = crate::views::detail::max_hscroll(self);
+            self.detail.pan_by(steps * PAN_COLS as isize, max);
+        }
+    }
+
     /// Keys shared by the detail pane and its fullscreen view. Returns false
     /// when the key is not one of them.
     fn detail_key(&mut self, k: KeyEvent, cmds: &mut Vec<Cmd>) -> bool {
@@ -678,8 +689,11 @@ impl App {
             KeyCode::PageDown => self.scroll_detail(-page),
             KeyCode::Char('u') if ctrl => self.scroll_detail(page),
             KeyCode::Char('d') if ctrl => self.scroll_detail(-page),
+            KeyCode::Char('<') => self.pan_logs(-1),
+            KeyCode::Char('>') => self.pan_logs(1),
             KeyCode::Char('w') => {
                 self.log_prefs.wrap = !self.log_prefs.wrap;
+                self.detail.log_hscroll = 0;
                 let on = if self.log_prefs.wrap { "on" } else { "off" };
                 self.set_status(Level::Info, format!("Log wrapping {on}"));
             }
@@ -735,7 +749,12 @@ impl App {
         let (list, detail) = if fullscreen { (Rect::default(), body) } else { crate::views::containers::split(body) };
         let wheel = WHEEL_ROWS as isize;
         if detail.contains(at) {
+            let shift = m.modifiers.contains(KeyModifiers::SHIFT);
             match m.kind {
+                MouseEventKind::ScrollLeft => self.pan_logs(-1),
+                MouseEventKind::ScrollRight => self.pan_logs(1),
+                MouseEventKind::ScrollUp if shift => self.pan_logs(-1),
+                MouseEventKind::ScrollDown if shift => self.pan_logs(1),
                 MouseEventKind::ScrollUp => self.scroll_detail(wheel),
                 MouseEventKind::ScrollDown => self.scroll_detail(-wheel),
                 MouseEventKind::Down(MouseButton::Left) => {
@@ -846,6 +865,8 @@ impl App {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('l') => self.modal = Modal::None,
             KeyCode::Char('k') | KeyCode::Up => self.scroll_detail(1),
             KeyCode::Char('j') | KeyCode::Down => self.scroll_detail(-1),
+            KeyCode::Left if logs => self.pan_logs(-1),
+            KeyCode::Right if logs => self.pan_logs(1),
             KeyCode::Char('g') | KeyCode::Home => {
                 self.detail.scroll_to(self.detail_tab, true);
                 self.scroll_detail(0);
@@ -1823,7 +1844,7 @@ mod tests {
         for i in 0..20 {
             app.update(Msg::Log { id: id.clone(), ts: 0, stderr: false, line: format!("l{i}") });
         }
-        // Wide layout: list on the left half, detail on the right. Body starts at y=2.
+        // Wide layout: list on the left 35%, detail on the right. Body starts at y=2.
         app.update(mouse(MouseEventKind::ScrollUp, 90, 15));
         assert_eq!(app.detail.log_scroll, WHEEL_ROWS);
         // Click the third row (y = 2 border + 1 header + 2).
@@ -1831,8 +1852,8 @@ mod tests {
         assert_eq!(app.selected_container().unwrap().name, "web");
         app.update(mouse(MouseEventKind::ScrollUp, 10, 10));
         assert_eq!(app.selected_container().unwrap().name, "db");
-        // Click the "Stats" label in the detail tab strip (x = 60 + 2 + 6, y = 3).
-        let cmds = app.update(mouse(MouseEventKind::Down(MouseButton::Left), 68, 3));
+        // Click the "Stats" label in the detail tab strip (x = 42 + 2 + 6, y = 3).
+        let cmds = app.update(mouse(MouseEventKind::Down(MouseButton::Left), 50, 3));
         assert_eq!(app.detail_tab, DetailTab::Stats);
         assert!(cmds.is_empty());
         // Mouse off: events are ignored.

@@ -44,6 +44,7 @@ Commands and flags mirror Docker's (`run -d -it --rm -p -v -e --name --platform 
 | `PgUp` / `PgDn`, `ctrl-u` / `ctrl-d`, mouse wheel | scroll the detail pane (the last 1000 log lines are loaded) |
 | `l`, `Enter` | fullscreen detail; there `j`/`k` scroll, `g`/`G` jump, `/` searches logs, `n`/`N` step through matches |
 | `w` / `t` | wrap long log lines / show timestamps |
+| `<` / `>` | pan long log lines left / right (also Left / Right fullscreen, shift+wheel) |
 | `e` | shell into the container (bash if the image has it, else `/bin/sh`) |
 | `o` | open the first published port at `http://localhost:<port>` |
 | `m` | mouse capture on/off (turn it off to select text with the mouse) |
