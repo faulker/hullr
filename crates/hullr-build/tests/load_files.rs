@@ -20,7 +20,7 @@ impl BuildHost for Host {
     fn store(&self) -> &ImageStore {
         &self.0
     }
-    async fn base_image(&self, r: &str, _: &Platform, _: bool, _: ProgressFn) -> Result<StoredImage> {
+    async fn base_image(&self, r: &str, _: Option<&Platform>, _: bool, _: ProgressFn) -> Result<StoredImage> {
         Err(Error::Unsupported(format!("pull {r}")))
     }
     async fn run(

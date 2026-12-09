@@ -30,11 +30,13 @@ struct Fake {
     runs: AtomicUsize,
     /// Every step run, to check what it was given.
     steps: Mutex<Vec<RunStep>>,
+    /// The platform each base_image call asked for.
+    requested: Mutex<Vec<Option<Platform>>>,
 }
 
 impl Fake {
     fn new() -> Self {
-        let f = Fake { dir: tempfile::tempdir().unwrap(), st: Mutex::new(State::default()), runs: AtomicUsize::new(0), steps: Default::default() };
+        let f = Fake { dir: tempfile::tempdir().unwrap(), st: Mutex::new(State::default()), runs: AtomicUsize::new(0), steps: Default::default(), requested: Default::default() };
         // a tiny "base" image with /etc/os and ENV
         let tar_path = f.dir.path().join("base.tar");
         {
@@ -132,7 +134,8 @@ impl Backend for Fake {
             .cloned()
             .ok_or_else(|| Error::NotFound(r.into()))
     }
-    async fn base_image(&self, reference: &str, _p: &Platform, _pull: bool, _pr: ProgressFn) -> Result<StoredImage> {
+    async fn base_image(&self, reference: &str, p: Option<&Platform>, _pull: bool, _pr: ProgressFn) -> Result<StoredImage> {
+        self.requested.lock().unwrap().push(p.cloned());
         self.get(reference)
     }
     async fn run(
@@ -554,4 +557,24 @@ async fn run_flags_are_checked() {
     e.file("o.txt", "o");
     e.build(&BuildOptions { allow: vec!["security.insecure".into()], ..e.opts() }).await.unwrap();
     assert!(e.fake.steps.lock().unwrap()[0].insecure);
+}
+
+/// An unpinned FROM asks for no platform, so a foreign single-platform base
+/// can be pulled, and the stage then takes that base's platform. --platform
+/// is passed through.
+#[tokio::test]
+async fn unpinned_from_takes_the_base_platform() {
+    let e = Env::new("FROM foreign:latest\nENV X=1\n");
+    let riscv = Platform::parse("linux/riscv64").unwrap();
+    e.fake.commit(None, &[], ImageConfig::default(), riscv.clone(), &[ImageRef::parse("foreign:latest").unwrap()]).unwrap();
+
+    let img = e.build(&e.opts()).await.unwrap();
+    assert_eq!(img.info.platform, riscv);
+    assert_eq!(e.fake.requested.lock().unwrap().clone(), vec![None]);
+
+    let mut o = e.opts();
+    o.platform = Some(riscv.clone());
+    o.no_cache = true;
+    e.build(&o).await.unwrap();
+    assert_eq!(e.fake.requested.lock().unwrap().last().cloned(), Some(Some(riscv)));
 }

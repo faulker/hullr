@@ -26,7 +26,7 @@ pub(crate) trait Backend: Send + Sync {
     async fn base_image(
         &self,
         reference: &str,
-        platform: &Platform,
+        platform: Option<&Platform>,
         pull_always: bool,
         progress: ProgressFn,
     ) -> Result<StoredImage>;
@@ -72,7 +72,13 @@ impl Backend for HostBackend<'_> {
     fn get(&self, reference: &str) -> Result<StoredImage> {
         self.0.store().get(reference)
     }
-    async fn base_image(&self, reference: &str, platform: &Platform, pull_always: bool, progress: ProgressFn) -> Result<StoredImage> {
+    async fn base_image(
+        &self,
+        reference: &str,
+        platform: Option<&Platform>,
+        pull_always: bool,
+        progress: ProgressFn,
+    ) -> Result<StoredImage> {
         self.0.base_image(reference, platform, pull_always, progress).await
     }
     async fn run(

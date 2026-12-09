@@ -131,9 +131,8 @@ impl Engine {
             }
         }
         let r = ImageRef::parse(reference)?;
-        let want = platform.cloned().unwrap_or_else(Platform::host);
         progress(api::Progress::Status { message: format!("Pulling {}", r.short()) });
-        let img = self.images.pull(&r, &want, progress).await?;
+        let img = self.images.pull(&r, platform, progress).await?;
         self.emit(EventKind::ImagePulled, &img.info.id, &r.short());
         Ok(img)
     }
@@ -635,9 +634,15 @@ impl hullr_build::BuildHost for BuildHostImpl<'_> {
         &self.engine.images
     }
 
-    async fn base_image(&self, reference: &str, platform: &Platform, pull_always: bool, progress: ProgressFn) -> Result<StoredImage> {
+    async fn base_image(
+        &self,
+        reference: &str,
+        platform: Option<&Platform>,
+        pull_always: bool,
+        progress: ProgressFn,
+    ) -> Result<StoredImage> {
         let policy = if pull_always { PullPolicy::Always } else { PullPolicy::Missing };
-        self.engine.ensure_image(reference, Some(platform), policy, progress).await
+        self.engine.ensure_image(reference, platform, policy, progress).await
     }
 
     async fn run(

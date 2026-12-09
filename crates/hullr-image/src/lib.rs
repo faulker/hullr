@@ -67,7 +67,9 @@ impl ImageStore {
     /// Pull `r` for `platform` (selecting from a manifest list/OCI index),
     /// verify digests, unpack layers, tag it. Docker Hub + GHCR anonymous
     /// token auth, plus credentials from `login`/`~/.docker/config.json`.
-    pub async fn pull(&self, r: &ImageRef, platform: &Platform, progress: ProgressFn) -> Result<StoredImage> {
+    /// `None` prefers the host's platform but accepts a single-platform
+    /// image for another one (see [`pull::pull`]).
+    pub async fn pull(&self, r: &ImageRef, platform: Option<&Platform>, progress: ProgressFn) -> Result<StoredImage> {
         pull::pull(&self.inner, r, platform, progress).await
     }
 

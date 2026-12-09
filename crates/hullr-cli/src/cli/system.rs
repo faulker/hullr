@@ -120,6 +120,12 @@ pub enum VmCmd {
     Start,
     Stop,
     Status,
+    /// Download this version's VM kernel and initrd (done automatically on first start)
+    Install {
+        /// Download again even if a copy is already present
+        #[arg(long)]
+        force: bool,
+    },
     /// Show or change VM settings (applies on next start)
     Config {
         #[arg(long)]

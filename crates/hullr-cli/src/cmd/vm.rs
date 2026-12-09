@@ -8,9 +8,13 @@ pub async fn run(c: VmCmd) -> Result<i32> {
     let paths = Paths::from_env();
     match c {
         VmCmd::Start => {
-            let sock = hullr_vm::ensure_running(&paths, &crate::connect::exe()).await?;
+            let sock = crate::connect::start_vm(&paths).await?;
             println!("VM running; API at {}", sock.display());
         }
+        VmCmd::Install { force } => match crate::connect::ensure_vm_files(&paths, force).await? {
+            Some(dir) => println!("VM files installed in {}", dir.display()),
+            None => println!("VM files already present (use --force to download them again)"),
+        },
         VmCmd::Stop => {
             hullr_vm::stop(&paths).await?;
             println!("VM stopped");

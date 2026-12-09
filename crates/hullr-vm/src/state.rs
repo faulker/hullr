@@ -10,8 +10,9 @@
 //!   state         "starting" until the guest API answers, then "running"
 //!   console.log   guest serial console (kernel + init output)
 //!   host.log      stdout/stderr of the VM host process
-//!   kernel        guest kernel (installed by `vm/build.sh --install`)
-//!   initrd        guest initramfs
+//!   kernel        guest kernel (dev override, installed by `vm/build.sh --install`)
+//!   initrd        guest initramfs (dev override)
+//!   boot/<ver>/   kernel + initrd downloaded for hullr <ver> (`hullr vm install`)
 //! ```
 //!
 //! Liveness is decided by the lock, not the pid, so a stale pid file left by
@@ -64,6 +65,14 @@ impl VmFiles {
     }
     pub fn initrd(&self) -> PathBuf {
         self.dir.join("initrd")
+    }
+    /// Parent of the per-version download directories.
+    pub fn boot_root(&self) -> PathBuf {
+        self.dir.join("boot")
+    }
+    /// Where the kernel and initrd downloaded for hullr `version` live.
+    pub fn boot_cache(&self, version: &str) -> PathBuf {
+        self.boot_root().join(version)
     }
 }
 

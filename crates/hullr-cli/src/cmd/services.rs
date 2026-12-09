@@ -9,7 +9,6 @@
 
 use super::daemon::{self, quote, Service};
 use crate::cli::Global;
-use crate::connect::exe;
 use anyhow::{bail, Result};
 use hullr_core::paths::Paths;
 use hullr_core::Api;
@@ -185,7 +184,7 @@ pub async fn start(found: &[Running], paths: &Paths, g: &Global) -> Result<()> {
                 println!("hullr VM running");
             }
             Running::Vm { launchd: false } => {
-                hullr_vm::ensure_running(paths, &exe()).await?;
+                crate::connect::start_vm(paths).await?;
                 println!("hullr VM running");
             }
         }

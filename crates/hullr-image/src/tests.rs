@@ -257,7 +257,7 @@ async fn pull_from_mock_with_token_auth_and_cross_host_redirect() {
     let r = ImageRef::parse(&format!("127.0.0.1:{port}/test/img:latest")).unwrap();
     let (prog, log) = recording_progress();
 
-    let img = store.pull(&r, &Platform::parse("linux/amd64").unwrap(), prog).await.unwrap();
+    let img = store.pull(&r, Some(&Platform::parse("linux/amd64").unwrap()), prog).await.unwrap();
     assert_eq!(img.info.id, image_id);
     assert_eq!(img.info.repo_tags, vec![r.to_string()]);
     assert_eq!(img.info.config.cmd, Some(vec!["/bin/busybox".to_string()]));
@@ -278,7 +278,7 @@ async fn pull_from_mock_with_token_auth_and_cross_host_redirect() {
 
     // Second pull: everything cached, reported up to date.
     let (prog, log) = recording_progress();
-    store.pull(&r, &Platform::parse("linux/amd64").unwrap(), prog).await.unwrap();
+    store.pull(&r, Some(&Platform::parse("linux/amd64").unwrap()), prog).await.unwrap();
     assert!(log
         .lock()
         .unwrap()
@@ -286,8 +286,45 @@ async fn pull_from_mock_with_token_auth_and_cross_host_redirect() {
         .any(|p| matches!(p, Progress::Status { message } if message.contains("up to date"))));
 
     // Requesting a platform with a missing manifest fails cleanly.
-    let err = store.pull(&r, &Platform::parse("linux/riscv64").unwrap(), no_progress()).await.unwrap_err();
+    let err = store.pull(&r, Some(&Platform::parse("linux/riscv64").unwrap()), no_progress()).await.unwrap_err();
     assert!(matches!(err, Error::NotFound(_)), "{err:?}");
+}
+
+/// A single-platform image for another architecture is refused when a
+/// platform was asked for, but accepted (with a warning) when none was, as
+/// Docker does; an index without a match is refused either way.
+#[tokio::test]
+async fn foreign_single_platform_image_needs_no_explicit_platform() {
+    let m = start_mock().await;
+    publish_sample(&m);
+    let mf_digest = m.manifests.lock().unwrap().keys().find(|k| k.starts_with("sha256:")).unwrap().clone();
+    let port = *m.api_port.lock().unwrap();
+    let single = ImageRef::parse(&format!("127.0.0.1:{port}/test/img@{mf_digest}")).unwrap();
+    let index = ImageRef::parse(&format!("127.0.0.1:{port}/test/img:latest")).unwrap();
+    let arm = Platform::parse("linux/arm64/v8").unwrap();
+    let riscv = Platform::parse("linux/riscv64").unwrap();
+
+    let reg = registry::Registry::new(&single, None, false).unwrap();
+    let err = reg.resolve(single.manifest_reference(), &arm, true).await.err().unwrap();
+    assert!(err.to_string().contains("image is linux/amd64"), "{err}");
+    assert!(reg.resolve(single.manifest_reference(), &arm, false).await.is_ok());
+
+    let reg = registry::Registry::new(&index, None, false).unwrap();
+    let err = reg.resolve(index.manifest_reference(), &riscv, false).await.err().unwrap();
+    assert!(err.to_string().contains("no matching manifest"), "{err}");
+
+    // Through the store with no platform: pulled, warned unless the host is amd64.
+    let dir = tempfile::tempdir().unwrap();
+    let store = ImageStore::open(dir.path().join("images")).unwrap();
+    let (prog, log) = recording_progress();
+    let img = store.pull(&single, None, prog).await.unwrap();
+    assert_eq!(img.info.platform.architecture, "amd64");
+    let warned = log
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|p| matches!(p, Progress::Status { message } if message.contains("run under emulation")));
+    assert_eq!(warned, !Platform::parse("linux/amd64").unwrap().is_native());
 }
 
 #[tokio::test]
@@ -304,7 +341,7 @@ async fn corrupted_blob_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let store = ImageStore::open(dir.path().join("images")).unwrap();
     let r = ImageRef::parse(&format!("127.0.0.1:{port}/test/img:latest")).unwrap();
-    let err = store.pull(&r, &Platform::parse("linux/amd64").unwrap(), no_progress()).await.unwrap_err();
+    let err = store.pull(&r, Some(&Platform::parse("linux/amd64").unwrap()), no_progress()).await.unwrap_err();
     assert!(err.to_string().contains("digest mismatch"), "{err}");
     assert!(store.list().unwrap().is_empty());
 }
@@ -332,7 +369,7 @@ async fn commit_then_push_then_pull_round_trip() {
     a.push(&r, no_progress()).await.unwrap();
 
     let b = ImageStore::open(dir.path().join("b")).unwrap();
-    let pulled = b.pull(&r, &Platform::parse("linux/amd64").unwrap(), no_progress()).await.unwrap();
+    let pulled = b.pull(&r, Some(&Platform::parse("linux/amd64").unwrap()), no_progress()).await.unwrap();
     assert_eq!(pulled.info.id, img.info.id, "image id (config digest) must survive a push/pull cycle");
     assert_eq!(pulled.diff_ids, vec![diff]);
     assert_eq!(pulled.info.config, cfg);
@@ -386,7 +423,7 @@ async fn pull_and_check(r: &str, platform: &str, expect: &[&str]) {
     let (prog, log) = recording_progress();
     let r = ImageRef::parse(r).unwrap();
     let plat = Platform::parse(platform).unwrap();
-    let img = store.pull(&r, &plat, prog).await.unwrap();
+    let img = store.pull(&r, Some(&plat), prog).await.unwrap();
     assert!(plat.matches(&img.info.platform), "{} vs {plat}", img.info.platform);
     let root = store.rootfs(&img).unwrap();
     for p in expect {
@@ -425,7 +462,7 @@ async fn network_pull_alpine_both_arches() {
 async fn network_ghcr_anonymous() {
     let r = ImageRef::parse("ghcr.io/linuxcontainers/alpine:latest").unwrap();
     let reg = registry::Registry::new(&r, None, false).unwrap();
-    match reg.resolve(r.manifest_reference(), &Platform::parse("linux/amd64").unwrap()).await {
+    match reg.resolve(r.manifest_reference(), &Platform::parse("linux/amd64").unwrap(), true).await {
         Ok(res) => println!("ghcr resolved: manifest {} with {} layers", res.digest, res.manifest.layers.len()),
         // Config blobs are redirected to the blob host, which may be blocked.
         Err(Error::Registry(m)) if m.contains("blob request failed") => {

@@ -319,15 +319,20 @@ impl Registry {
     }
 
     /// Resolve `reference` to a single-platform image manifest plus config.
-    pub async fn resolve(&self, reference: &str, platform: &Platform) -> Result<Resolved> {
+    /// With `strict` false (no platform was asked for), a single-platform
+    /// image for another architecture is accepted, as Docker does: it then
+    /// runs under emulation. An index without a match is always an error.
+    pub async fn resolve(&self, reference: &str, platform: &Platform, strict: bool) -> Result<Resolved> {
         let (body, ctype, top_digest) = self.get_manifest(reference).await?;
         let parsed = manifest::parse_manifest(&body, ctype.as_deref())?;
+        let single = matches!(parsed, Manifest::Image(_));
         let image = match parsed {
             Manifest::Image(m) => m,
             Manifest::Index(entries) => {
                 let d = manifest::select_platform(&entries, platform).ok_or_else(|| {
                     Error::NotFound(format!(
-                        "no matching manifest for {platform} (available: {})",
+                        "no matching manifest for {platform} (available: {}); pick one with --platform \
+                         or a compose `platform:` key",
                         manifest::available_platforms(&entries)
                     ))
                 })?;
@@ -340,7 +345,7 @@ impl Registry {
         };
         let config_blob = self.get_blob_bytes(&image.config.digest).await?;
         let parsed = manifest::parse_config(&config_blob)?;
-        if !platform.matches(&parsed.platform) {
+        if !platform.matches(&parsed.platform) && (strict || !single) {
             return Err(Error::NotFound(format!(
                 "image is {} but {platform} was requested",
                 parsed.platform

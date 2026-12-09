@@ -26,13 +26,21 @@ pub const HOST_SHARE_TAG: &str = "hullr-host";
 /// The virtiofs tag of the Rosetta share.
 pub const ROSETTA_TAG: &str = "rosetta";
 
-/// Locate the kernel and initramfs: explicit config, then `<root>/vm/`, then
-/// `<exe dir>/../share/hullr/vm/` for packaged installs.
+/// The hullr version whose guest files this build boots (the workspace version).
+pub const BOOT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Locate the kernel and initramfs: explicit config, then `<root>/vm/` (dev
+/// override), then `<exe dir>/../share/hullr/vm/` for packaged installs, then
+/// `<root>/vm/boot/<version>/` where `hullr vm install` downloads them.
 pub fn resolve_boot_files(files: &VmFiles, cfg: &VmConfig, exe: &Path) -> Result<(PathBuf, PathBuf)> {
+    // Follow symlinks so a linked binary (e.g. in /usr/local/bin) still finds
+    // the share folder next to the real file.
+    let exe = std::fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
     let packaged = exe
         .parent()
         .map(|d| d.join("../share/hullr/vm"))
         .unwrap_or_else(|| PathBuf::from("/nonexistent"));
+    let cache = files.boot_cache(BOOT_VERSION);
     let pick = |explicit: &Option<PathBuf>, name: &str, installed: PathBuf| -> Result<PathBuf> {
         if let Some(p) = explicit {
             return if p.is_file() {
@@ -41,16 +49,22 @@ pub fn resolve_boot_files(files: &VmFiles, cfg: &VmConfig, exe: &Path) -> Result
                 Err(Error::NotFound(format!("vm {name} '{}' (from vm/config.json)", p.display())))
             };
         }
-        let candidates = [installed, packaged.join(name)];
+        let candidates = [installed, packaged.join(name), cache.join(name)];
         candidates.iter().find(|p| p.is_file()).cloned().ok_or_else(|| {
             Error::NotFound(format!(
-                "vm {name}: looked in {} and {}; build and install it with `vm/build.sh --install` (or `hullr vm install`)",
+                "vm {name}: looked in {}, {} and {}; download it with `hullr vm install` (or build it with `vm/build.sh --install`)",
                 candidates[0].display(),
-                candidates[1].display()
+                candidates[1].display(),
+                candidates[2].display()
             ))
         })
     };
     Ok((pick(&cfg.kernel, "kernel", files.kernel())?, pick(&cfg.initrd, "initrd", files.initrd())?))
+}
+
+/// True when [`resolve_boot_files`] would find both boot files.
+pub fn boot_files_present(files: &VmFiles, cfg: &VmConfig, exe: &Path) -> bool {
+    resolve_boot_files(files, cfg, exe).is_ok()
 }
 
 /// Create the sparse raw disk image if missing, or grow it to `gib`. The guest
@@ -147,7 +161,7 @@ mod tests {
         let cfg = VmConfig::default();
 
         let err = resolve_boot_files(&files, &cfg, &exe).unwrap_err();
-        assert!(err.to_string().contains("build.sh --install"), "{err}");
+        assert!(err.to_string().contains("hullr vm install"), "{err}");
 
         // Packaged layout next to the executable.
         let share = dir.path().join("pkg/bin/../share/hullr/vm");
@@ -167,6 +181,56 @@ mod tests {
         // An explicit path that does not exist is an error, not a fallback.
         let cfg = VmConfig { kernel: Some(dir.path().join("nope")), ..VmConfig::default() };
         assert!(resolve_boot_files(&files, &cfg, &exe).is_err());
+    }
+
+    #[test]
+    fn downloaded_cache_is_the_last_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().join("root"));
+        let files = VmFiles::new(&paths);
+        let exe = dir.path().join("anywhere/hullr");
+        let cfg = VmConfig::default();
+
+        let cache = files.boot_cache(BOOT_VERSION);
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("kernel"), b"k").unwrap();
+        std::fs::write(cache.join("initrd"), b"i").unwrap();
+        assert!(boot_files_present(&files, &cfg, &exe));
+        let (k, i) = resolve_boot_files(&files, &cfg, &exe).unwrap();
+        assert_eq!(k, cache.join("kernel"));
+        assert_eq!(i, cache.join("initrd"));
+
+        // The dev override still wins over the download.
+        std::fs::write(files.kernel(), b"k").unwrap();
+        let (k, _) = resolve_boot_files(&files, &cfg, &exe).unwrap();
+        assert_eq!(k, files.kernel());
+
+        // Files cached for another version are not used.
+        let other = VmFiles::new(&Paths::new(dir.path().join("other")));
+        let old = other.boot_cache("0.0.0-old");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("kernel"), b"k").unwrap();
+        std::fs::write(old.join("initrd"), b"i").unwrap();
+        assert!(!boot_files_present(&other, &cfg, &exe));
+    }
+
+    #[test]
+    fn symlinked_exe_finds_packaged_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = VmFiles::new(&Paths::new(dir.path().join("root")));
+        let real = dir.path().join("pkg/bin/hullr");
+        std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+        std::fs::write(&real, b"bin").unwrap();
+        let share = dir.path().join("pkg/share/hullr/vm");
+        std::fs::create_dir_all(&share).unwrap();
+        std::fs::write(share.join("kernel"), b"k").unwrap();
+        std::fs::write(share.join("initrd"), b"i").unwrap();
+        let link_dir = dir.path().join("usr/local/bin");
+        std::fs::create_dir_all(&link_dir).unwrap();
+        let link = link_dir.join("hullr");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let (k, _) = resolve_boot_files(&files, &VmConfig::default(), &link).unwrap();
+        assert!(k.ends_with("share/hullr/vm/kernel"), "{}", k.display());
     }
 
     #[test]

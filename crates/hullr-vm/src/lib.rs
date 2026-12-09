@@ -43,7 +43,9 @@ use hullr_core::Error;
 use hullr_core::Result;
 use std::path::{Path, PathBuf};
 
+pub use boot::{boot_files_present, BOOT_VERSION};
 pub use config::{load_config, save_config, VmConfig};
+pub use state::VmFiles;
 pub use state::{status, stop, VmStatus};
 
 /// The hidden subcommand that runs the VM host process.

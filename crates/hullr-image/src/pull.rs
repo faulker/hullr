@@ -20,15 +20,32 @@ pub fn short_id(digest: &str) -> String {
     digest.strip_prefix("sha256:").unwrap_or(digest).chars().take(12).collect()
 }
 
-pub async fn pull(store: &Arc<Store>, r: &ImageRef, platform: &Platform, progress: ProgressFn) -> Result<StoredImage> {
+/// Pull `r` for `platform`. `None` means the host's platform, but a
+/// single-platform image for another architecture is then accepted (with a
+/// warning) and runs under emulation, as with Docker.
+pub async fn pull(
+    store: &Arc<Store>,
+    r: &ImageRef,
+    platform: Option<&Platform>,
+    progress: ProgressFn,
+) -> Result<StoredImage> {
+    let want = platform.cloned().unwrap_or_else(Platform::host);
     let creds = auth::lookup(&store.root, &r.registry);
     let reg = Registry::new(r, creds, false)?;
     progress(Progress::Status { message: format!("Pulling from {}", manifest::repo_display(r)) });
 
-    let resolved = reg.resolve(r.manifest_reference(), platform).await?;
+    let resolved = reg.resolve(r.manifest_reference(), &want, platform.is_some()).await?;
     progress(Progress::Status { message: format!("Digest: {}", resolved.digest) });
 
     let cfg = manifest::parse_config(&resolved.config_blob)?;
+    if !want.matches(&cfg.platform) {
+        progress(Progress::Status {
+            message: format!(
+                "Warning: the image's platform ({}) does not match the host's ({want}); it will run under emulation",
+                cfg.platform
+            ),
+        });
+    }
     let layers = &resolved.manifest.layers;
     if cfg.diff_ids.len() != layers.len() {
         return Err(Error::Registry(format!(

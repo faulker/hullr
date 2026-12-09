@@ -132,6 +132,48 @@ fn garbage_is_rejected() {
 }
 
 #[test]
+fn extracts_only_vm_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("vm");
+    let bytes = archive(&[
+        ("bin/hullr", b"binary", 0o755),
+        ("share/hullr/vm/kernel", b"kernel", 0o644),
+        ("share/hullr/vm/initrd", b"initrd", 0o644),
+        ("share/hullr/vm/versions.txt", b"v", 0o644),
+    ]);
+    extract_vm_files(&bytes, &out).unwrap();
+    assert_eq!(std::fs::read(out.join("kernel")).unwrap(), b"kernel");
+    assert_eq!(std::fs::read(out.join("initrd")).unwrap(), b"initrd");
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 2);
+}
+
+#[test]
+fn installs_vm_files_atomically_and_prunes_old_versions() {
+    let dir = tempfile::tempdir().unwrap();
+    let boot = dir.path().join("boot");
+    let old = boot.join("0.0.1");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("kernel"), b"old").unwrap();
+    let dest = boot.join("0.0.2");
+
+    // An archive without the VM leaves nothing behind.
+    let bad = archive(&[("bin/hullr", b"binary", 0o755)]);
+    let err = install_vm_files(&bad, &dest).unwrap_err().to_string();
+    assert!(err.contains("no VM kernel"), "{err}");
+    assert!(!dest.exists());
+    assert_eq!(std::fs::read_dir(&boot).unwrap().count(), 1);
+
+    let good = archive(&[
+        ("share/hullr/vm/kernel", b"kernel", 0o644),
+        ("share/hullr/vm/initrd", b"initrd", 0o644),
+    ]);
+    install_vm_files(&good, &dest).unwrap();
+    assert_eq!(std::fs::read(dest.join("kernel")).unwrap(), b"kernel");
+    assert!(!old.exists());
+    assert_eq!(std::fs::read_dir(&boot).unwrap().count(), 1);
+}
+
+#[test]
 fn status_busy() {
     assert!(Status::Checking.busy());
     assert!(!Status::Idle.busy());
@@ -218,4 +260,18 @@ async fn run_cli_failure_reports_last_line() {
 fn notes_mention_services() {
     assert!(service_note().contains("restart"));
     assert!(restart_hint().contains("TUI or GUI"));
+}
+
+#[tokio::test]
+#[ignore = "needs network access to GitHub"]
+async fn fetches_vm_files_of_latest_release() {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let rel = latest().await.unwrap().expect("a published release");
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("boot").join(rel.tag.trim_start_matches('v'));
+    fetch_vm_files(&rel.tag, &dest, &|m| eprintln!("{m}")).await.unwrap();
+    assert!(std::fs::metadata(dest.join("kernel")).unwrap().len() > 1_000_000);
+    assert!(std::fs::metadata(dest.join("initrd")).unwrap().len() > 1_000_000);
 }

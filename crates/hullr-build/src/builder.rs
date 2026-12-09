@@ -437,7 +437,17 @@ impl<'a> Builder<'a> {
             }
             Some(img)
         } else {
-            Some(self.be.base_image(&base_ref, &platform, self.opts.pull, self.progress.clone()).await?)
+            let explicit = stage.platform.is_some() || self.opts.platform.is_some();
+            let img = self
+                .be
+                .base_image(&base_ref, explicit.then_some(&platform), self.opts.pull, self.progress.clone())
+                .await?;
+            // An unpinned FROM may resolve to a foreign single-platform image;
+            // the stage then builds (and RUNs, emulated) for that platform.
+            if !explicit {
+                platform = img.info.platform.clone();
+            }
+            Some(img)
         };
 
         let mut config = base.as_ref().map(|b| b.info.config.clone()).unwrap_or_default();
@@ -512,7 +522,8 @@ impl<'a> Builder<'a> {
         if let Some(i) = self.ext.lock().unwrap().get(r) {
             return Ok(i.clone());
         }
-        let img = self.be.base_image(r, &st.platform, false, self.progress.clone()).await?;
+        let want = self.opts.platform.as_ref().map(|_| &st.platform);
+        let img = self.be.base_image(r, want, false, self.progress.clone()).await?;
         self.ext.lock().unwrap().insert(r.to_string(), img.clone());
         Ok(img)
     }

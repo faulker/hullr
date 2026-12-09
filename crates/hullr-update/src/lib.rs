@@ -6,6 +6,9 @@
 //! place: the binary at `current_exe()` and, on macOS, the VM kernel and
 //! initrd at `<exe dir>/../share/hullr/vm`.
 //!
+//! `fetch_vm_files` pulls just the VM kernel and initrd of this version's
+//! release, for macOS installs that only have the bare binary.
+//!
 //! This is host-local work, so it does not go through `hullr_core::Api` (on
 //! macOS the engine lives in the VM, which must not update the host).
 
@@ -227,9 +230,18 @@ fn client() -> Result<reqwest::Client> {
 
 /// Fetch the latest release from GitHub. `None` when nothing is published.
 pub async fn latest() -> Result<Option<Release>> {
-    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
+    fetch_release(&format!("https://api.github.com/repos/{REPO}/releases/latest")).await
+}
+
+/// Fetch the release tagged `tag`. `None` when there is no such release.
+pub async fn release_for(tag: &str) -> Result<Option<Release>> {
+    fetch_release(&format!("https://api.github.com/repos/{REPO}/releases/tags/{tag}")).await
+}
+
+/// GET one release from the GitHub API. A 404 is `None`.
+async fn fetch_release(url: &str) -> Result<Option<Release>> {
     let resp = client()?
-        .get(&url)
+        .get(url)
         .header("Accept", "application/vnd.github+json")
         .timeout(std::time::Duration::from_secs(30))
         .send()
@@ -282,6 +294,22 @@ pub async fn install_to(
     exe: PathBuf,
     note: &(dyn Fn(String) + Send + Sync),
 ) -> Result<Version> {
+    let bytes = download_verified(release, note).await?;
+
+    note(format!(
+        "Installing into {}",
+        exe.parent().unwrap_or(Path::new("/")).display()
+    ));
+    tokio::task::spawn_blocking(move || install_archive(&bytes, &exe))
+        .await
+        .context("install task failed")??;
+    note(format!("Installed hullr {}", release.version));
+    Ok(release.version)
+}
+
+/// Download this platform's archive of `release` and check it against the
+/// release's checksums. Returns the archive bytes.
+async fn download_verified(release: &Release, note: &(dyn Fn(String) + Send + Sync)) -> Result<Vec<u8>> {
     let target = target().ok_or_else(|| {
         anyhow!("no prebuilt hullr is published for this platform; build from source")
     })?;
@@ -307,15 +335,94 @@ pub async fn install_to(
         bail!("checksum mismatch for {name}: expected {want}, got {got}; nothing was changed");
     }
 
-    note(format!(
-        "Installing into {}",
-        exe.parent().unwrap_or(Path::new("/")).display()
-    ));
-    tokio::task::spawn_blocking(move || install_archive(&bytes, &exe))
+    Ok(bytes)
+}
+
+/// The two boot files the macOS VM needs, as they sit in a release archive.
+const VM_FILES: [&str; 2] = ["kernel", "initrd"];
+
+/// Download the VM kernel and initrd of hullr `version` into `dest` (the
+/// `<root>/vm/boot/<version>` folder). The archive is checked against the
+/// release's checksums, unpacked into a temporary sibling of `dest` and
+/// renamed into place, so `dest` is either complete or absent. Sibling
+/// folders for other versions are removed afterwards.
+pub async fn fetch_vm_files(
+    version: &str,
+    dest: &Path,
+    note: &(dyn Fn(String) + Send + Sync),
+) -> Result<()> {
+    let tag = format!("v{}", version.trim_start_matches('v'));
+    let release = release_for(&tag).await?.ok_or_else(|| {
+        anyhow!("no hullr release {tag} on GitHub to download the VM from; build it with `vm/build.sh --install`")
+    })?;
+    let bytes = download_verified(&release, note).await?;
+    let dest = dest.to_path_buf();
+    tokio::task::spawn_blocking(move || install_vm_files(&bytes, &dest))
         .await
-        .context("install task failed")??;
-    note(format!("Installed hullr {}", release.version));
-    Ok(release.version)
+        .context("VM install task failed")??;
+    note(format!("Installed the hullr VM files for {tag}"));
+    Ok(())
+}
+
+/// Unpack the VM files from a release archive into `dest` atomically, then
+/// remove sibling version folders.
+pub fn install_vm_files(bytes: &[u8], dest: &Path) -> Result<()> {
+    let parent = dest
+        .parent()
+        .ok_or_else(|| anyhow!("bad VM folder {}", dest.display()))?;
+    std::fs::create_dir_all(parent).map_err(|e| io_err(e, "create", parent))?;
+    let name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("vm");
+    let tmp = parent.join(format!(".{name}.{}.download", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let result = extract_vm_files(bytes, &tmp).and_then(|()| {
+        // Another hullr process may have finished first; theirs is as good.
+        if dest.is_dir() {
+            let _ = std::fs::remove_dir_all(&tmp);
+            return Ok(());
+        }
+        std::fs::rename(&tmp, dest).map_err(|e| io_err(e, "create", dest))
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&tmp);
+        return result;
+    }
+    if let Ok(entries) = std::fs::read_dir(parent) {
+        for e in entries.flatten() {
+            let p = e.path();
+            if p != dest && p.is_dir() && !e.file_name().to_string_lossy().starts_with('.') {
+                let _ = std::fs::remove_dir_all(&p);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Write `share/hullr/vm/{kernel,initrd}` from a release archive into `dir`.
+/// Errors if either is missing.
+pub fn extract_vm_files(bytes: &[u8], dir: &Path) -> Result<()> {
+    std::fs::create_dir_all(dir).map_err(|e| io_err(e, "create", dir))?;
+    let mut found = 0;
+    let mut ar = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
+    for entry in ar.entries().context("the release archive is not a .tar.gz")? {
+        let mut entry = entry.context("the release archive is damaged")?;
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
+        let path = entry.path().context("bad path in the release archive")?.into_owned();
+        let rel: PathBuf = path.components().skip(1).collect();
+        let Some(file) = VM_FILES.iter().find(|f| rel == Path::new("share/hullr/vm").join(f)) else {
+            continue;
+        };
+        let mut data = Vec::new();
+        entry.read_to_end(&mut data).context("the release archive is damaged")?;
+        let out = dir.join(file);
+        write_file(&out, &data, 0o644).map_err(|e| io_err(e, "write", &out))?;
+        found += 1;
+    }
+    if found != VM_FILES.len() {
+        bail!("the release archive has no VM kernel and initrd (share/hullr/vm)");
+    }
+    Ok(())
 }
 
 /// Map an archive path (top folder already stripped) to where it goes:

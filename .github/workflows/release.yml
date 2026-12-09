@@ -88,6 +88,7 @@ jobs:
           set -euo pipefail
           cargo test --workspace --locked
           bash tests/build_sh_test.sh
+          bash tests/install_sh_test.sh
 
   build:
     name: Build ${{ matrix.name }}

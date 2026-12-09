@@ -38,7 +38,15 @@ pub struct SshAgent {
 pub trait BuildHost: Send + Sync {
     fn store(&self) -> &ImageStore;
     /// Resolve (pulling if missing or `pull_always`) a FROM image.
-    async fn base_image(&self, reference: &str, platform: &Platform, pull_always: bool, progress: ProgressFn) -> Result<StoredImage>;
+    /// Find or pull a base image. `None` means no platform was asked for:
+    /// prefer the host's, but accept a single-platform foreign image.
+    async fn base_image(
+        &self,
+        reference: &str,
+        platform: Option<&Platform>,
+        pull_always: bool,
+        progress: ProgressFn,
+    ) -> Result<StoredImage>;
     /// Run a RUN step inside the writable `rootfs` dir. Returns exit code.
     async fn run(
         &self,

@@ -9,6 +9,16 @@ It works with or without a daemon. Every container is owned by a small shim proc
 - **macOS:** nothing extra. Containers run in a bundled Linux VM that already includes `pasta`.
 - **Linux:** [passt](https://passt.top) (provides `pasta`) for container internet access and published ports, e.g. `sudo apt install passt` or `sudo dnf install passt`. [slirp4netns](https://github.com/rootless-containers/slirp4netns) also works as a fallback. The `tun` kernel module must be loaded and `/dev/net/tun` readable and writable by the user running hullr (usually mode `0666`). Without these, containers still start but only reach each other, and hullr prints `warning: no usable pasta/slirp4netns`.
 
+## Install
+
+Grab the latest release from [GitHub](https://github.com/faulker/hullr/releases) and install it:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/faulker/hullr/main/install.sh | sh
+```
+
+It installs to `~/.local/bin/hullr` (plus the macOS VM files in `~/.local/share/hullr/vm`) after checking the release checksum. Set `HULLR_PREFIX` to install elsewhere (for example `curl -fsSL ... | sudo HULLR_PREFIX=/usr/local sh`) or `HULLR_VERSION=v0.0.6` to pick a release. Later updates use `hullr update`.
+
 ## Quick start
 
 ```sh
@@ -49,7 +59,7 @@ hullr GUI ─┘              └─> unix socket ─> hullr daemon ─> engine
 
 - **Linux:** containers run natively with namespaces, overlayfs and a per-container shim. Rootless by default. Private networking and port publishing use `pasta` (or `slirp4netns`) when installed.
 - **macOS:** a tiny Linux VM runs on Apple's Virtualization.framework, started on demand. Your home folder is shared into it at the same path, so bind mounts and build contexts just work. Published ports are forwarded to the Mac.
-- **Emulation:** `--platform linux/arm64` (or amd64) selects the right image variant. On Linux, foreign binaries run through qemu-user via binfmt (`sudo hullr system emulation enable`). On Apple Silicon, amd64 uses Rosetta inside the VM.
+- **Emulation:** `--platform linux/arm64` (or amd64) selects the right image variant. On Linux, foreign binaries run through qemu-user via binfmt (`sudo hullr system emulation enable`). On Apple Silicon, amd64 uses Rosetta inside the VM. Without `--platform`, an image published for only one other architecture (say an amd64-only image on Apple Silicon) is still pulled and runs emulated, as with Docker.
 - **Compose:** each service gets its own network namespace with a link onto each network it joins (the project's `default` bridge unless it lists `networks:`), so services can use the same internal port. Every network has its own subnet (`10.89.0.0/16`, `10.90.0.0/16`, ...). Names (service, container name and `aliases:`) resolve through each network's embedded DNS server at its gateway (`10.<n>.0.1`), which picks up containers as they come and go, so `db:5432` works from `web` (but `localhost` reaches only the service itself). Networks marked `external: true` are shared across projects: two compose files that both declare `shared_net: {external: true, name: shared-net}` reach each other's services on it. hullr creates an external network on first use and `down` never removes it. `hullr network ls` lists every network with its subnet, gateway, DNS state and container count, `hullr network leases <name>` and `hullr network dns <name>` show its addresses and DNS records, and `hullr network create/rm/connect/disconnect/defaults` configure networks (see [docs/networking.md](docs/networking.md)). `network_mode: service:X` shares X's namespace, like Docker. Outbound traffic and published ports go through each container's own pasta/slirp4netns.
 - **Dockerfiles:** heredocs, `ONBUILD`, `COPY --exclude/--parents/--chmod/--link`, `ADD` from URLs, git and tar archives (gzip, bzip2, xz, zstd) with `--checksum`, `--unpack` and `--keep-git-dir`, and `RUN --mount=type=cache|bind|tmpfs|secret|ssh`, `--network` and `--security=insecure` (with `build --allow security.insecure`). Pass inputs with `build --secret id=x,src=file` and `build --ssh default`.
 - **Compose files:** `extends`, `include`, `!reset` / `!override`, profiles, build secrets and ssh, `dockerfile_inline`. `security_opt` supports `no-new-privileges` and `systempaths=unconfined`; hullr applies no seccomp, AppArmor or SELinux policy, so `*=unconfined` and `label=disable` are no-ops and custom profiles are ignored with a warning. Runtime `secrets` and `configs` on services are not supported.
@@ -112,7 +122,7 @@ The TUI and GUI check once when you open the System tab. In the TUI press `u` th
 
 The defaults are release and the current machine, which is a plain `cargo build`. Building for the other system is a special cross build. Output goes to `dist/<os>-<arch>-<profile>/`, and the script ends by printing the relative path of each binary.
 
-- **osx** builds and signs `hullr`, plus the Linux guest binary, kernel and initrd for the VM. Keep `bin/` and `share/` together. VM files already in `~/.hullr/vm` take priority over the packaged ones.
+- **osx** builds and signs `hullr`, plus the Linux guest binary, kernel and initrd for the VM. hullr finds the VM files in this order: `~/.hullr/vm/{kernel,initrd}` (dev override), `../share/hullr/vm` next to the real binary (symlinks are followed), then `~/.hullr/vm/boot/<version>/`. If none exist, the first VM start downloads that version's kernel and initrd (about 60 MB, checksum verified) from the GitHub release into the last folder, so the `hullr` binary can live anywhere on its own. `hullr vm install [--force]` does the same up front, and `hullr daemon install` runs it before setting up launchd.
 - **linux** builds just `hullr`, since containers run natively. From a Mac it defaults to x86_64 (use `--arch aarch64` for ARM servers). The CLI, TUI and GUI are all in that one binary.
 
 Needs [rustup](https://rustup.rs). Cross builds, and the Linux VM guest in osx builds, also need [zig](https://ziglang.org) and [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild) 0.24 or newer; the VM also needs `python3`. Missing Rust targets are added through rustup, and VM packages are downloaded from Alpine. Building osx on Linux also needs `SDKROOT` pointing at a macOS SDK, plus `rcodesign` (`cargo install apple-codesign`) for signing.

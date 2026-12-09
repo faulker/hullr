@@ -4,6 +4,7 @@ Lean Docker replacement in Rust for macOS and Linux. Cargo workspace under `crat
 
 ## Commands
 - `./build.sh [debug|release] [osx|linux]` builds everything into `dist/` (test: `tests/build_sh_test.sh`)
+- `install.sh` is the README's one-line installer (test: `tests/install_sh_test.sh`, no network)
 - `cargo test --workspace` (unit tests; no root or network needed)
 - `cargo test -p hullr-cli --test e2e_files -- --ignored` (live engine; set `HULLR_BIN` to a signed build on macOS). Compose/Dockerfile fixtures live in `tests/fixtures`, used by each `load_files` test
 - `cargo test -p hullr-image -- --ignored` (real registry pulls); `cargo test -p hullr-update -- --ignored` installs the latest GitHub release into a temp dir

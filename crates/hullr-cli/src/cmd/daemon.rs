@@ -28,7 +28,12 @@ pub async fn run(c: DaemonCmd, g: &Global) -> Result<i32> {
             println!("{}", if up { "running" } else { "not running" });
             Ok(if up { 0 } else { 3 })
         }
-        DaemonCmd::Install { target, unit, force } => install(&Service::new(target, unit.run_as, unit.group)?, force),
+        DaemonCmd::Install { target, unit, force } => {
+            // launchd starts the VM on its own, so its boot files must be here first.
+            #[cfg(target_os = "macos")]
+            crate::connect::ensure_vm_files(&paths, false).await?;
+            install(&Service::new(target, unit.run_as, unit.group)?, force)
+        }
         DaemonCmd::Print { target, unit } => print(&Service::new(target, unit.run_as, unit.group)?),
         DaemonCmd::Uninstall { target } => uninstall(&Service::new(target, None, None)?),
     }
@@ -80,7 +85,7 @@ async fn run_foreground(paths: &Paths, g: &Global, listen: Vec<String>) -> Resul
 
 #[cfg(target_os = "macos")]
 pub(super) async fn start(paths: &Paths, _g: &Global) -> Result<i32> {
-    let sock = hullr_vm::ensure_running(paths, &exe()).await?;
+    let sock = crate::connect::start_vm(paths).await?;
     println!("hullr VM running; API at {}", sock.display());
     Ok(0)
 }
@@ -317,6 +322,17 @@ pub(super) fn sh(cmd: &str, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
+/// Unload a launchd plist if it is loaded. Best effort and silent: launchctl
+/// prints "Unload failed: 5: Input/output error" when it was not loaded.
+fn launchctl_unload_quiet(plist: &Path) {
+    let _ = std::process::Command::new("launchctl")
+        .arg("unload")
+        .arg(plist)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
 /// Turn a permission error on a system unit into a "use sudo" message.
 fn permission_hint(e: std::io::Error, s: &Service, path: &Path) -> anyhow::Error {
     if e.kind() == std::io::ErrorKind::PermissionDenied && s.system {
@@ -348,7 +364,7 @@ fn install(s: &Service, force: bool) -> Result<i32> {
     }
     std::fs::write(&p, s.render(&exe)).map_err(|e| permission_hint(e, s, &p))?;
     if cfg!(target_os = "macos") {
-        let _ = sh("launchctl", &["unload", &p.to_string_lossy()]);
+        launchctl_unload_quiet(&p);
         sh("launchctl", &["load", "-w", &p.to_string_lossy()])?;
         println!("Installed launchd agent {} (the hullr VM starts at login)", p.display());
         return Ok(0);
@@ -387,7 +403,7 @@ fn uninstall(s: &Service) -> Result<i32> {
         bail!("{} doesn't exist; nothing to uninstall", p.display());
     }
     if cfg!(target_os = "macos") {
-        let _ = sh("launchctl", &["unload", &p.to_string_lossy()]);
+        launchctl_unload_quiet(&p);
         std::fs::remove_file(&p).map_err(|e| permission_hint(e, s, &p))?;
         println!("Removed {}", p.display());
         return Ok(0);
