@@ -23,7 +23,7 @@ pub async fn run(cli: Cli) -> Result<i32> {
     // Commands that must not auto-connect (they manage the daemon/VM itself).
     match cli.command {
         Command::Daemon(c) => return daemon::run(c, &g).await,
-        Command::Vm(c) => return vm::run(c).await,
+        Command::Vm(c) => return vm::run(c, &g).await,
         Command::Update(a) => return update::run(a, &g).await,
         Command::System(crate::cli::SystemCmd::Emulation(crate::cli::EmulationCmd::Enable)) => {
             return system::emulation_enable(&g).await

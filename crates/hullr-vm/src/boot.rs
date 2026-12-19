@@ -33,6 +33,42 @@ pub const BOOT_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// override), then `<exe dir>/../share/hullr/vm/` for packaged installs, then
 /// `<root>/vm/boot/<version>/` where `hullr vm install` downloads them.
 pub fn resolve_boot_files(files: &VmFiles, cfg: &VmConfig, exe: &Path) -> Result<(PathBuf, PathBuf)> {
+    let ((k, _), (i, _)) = locate_boot_files(files, cfg, exe)?;
+    Ok((k, i))
+}
+
+/// Where a boot file was found, in lookup order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BootSource {
+    /// `kernel`/`initrd` set in vm/config.json.
+    Config,
+    /// `<root>/vm/{kernel,initrd}`, e.g. from `vm/build.sh --install`.
+    DevOverride,
+    /// `<exe dir>/../share/hullr/vm`, written by the installer and `hullr update`.
+    Packaged,
+    /// `<root>/vm/boot/<version>/`, written by `hullr vm install`.
+    Downloaded,
+}
+
+impl std::fmt::Display for BootSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            BootSource::Config => "vm/config.json",
+            BootSource::DevOverride => "dev override",
+            BootSource::Packaged => "installed with hullr",
+            BootSource::Downloaded => "downloaded",
+        })
+    }
+}
+
+/// [`resolve_boot_files`], also saying where each file was found:
+/// `((kernel, source), (initrd, source))`.
+#[allow(clippy::type_complexity)]
+pub fn locate_boot_files(
+    files: &VmFiles,
+    cfg: &VmConfig,
+    exe: &Path,
+) -> Result<((PathBuf, BootSource), (PathBuf, BootSource))> {
     // Follow symlinks so a linked binary (e.g. in /usr/local/bin) still finds
     // the share folder next to the real file.
     let exe = std::fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
@@ -41,16 +77,17 @@ pub fn resolve_boot_files(files: &VmFiles, cfg: &VmConfig, exe: &Path) -> Result
         .map(|d| d.join("../share/hullr/vm"))
         .unwrap_or_else(|| PathBuf::from("/nonexistent"));
     let cache = files.boot_cache(BOOT_VERSION);
-    let pick = |explicit: &Option<PathBuf>, name: &str, installed: PathBuf| -> Result<PathBuf> {
+    let pick = |explicit: &Option<PathBuf>, name: &str, installed: PathBuf| -> Result<(PathBuf, BootSource)> {
         if let Some(p) = explicit {
             return if p.is_file() {
-                Ok(p.clone())
+                Ok((p.clone(), BootSource::Config))
             } else {
                 Err(Error::NotFound(format!("vm {name} '{}' (from vm/config.json)", p.display())))
             };
         }
         let candidates = [installed, packaged.join(name), cache.join(name)];
-        candidates.iter().find(|p| p.is_file()).cloned().ok_or_else(|| {
+        let sources = [BootSource::DevOverride, BootSource::Packaged, BootSource::Downloaded];
+        candidates.iter().zip(sources).find(|(p, _)| p.is_file()).map(|(p, s)| (p.clone(), s)).ok_or_else(|| {
             Error::NotFound(format!(
                 "vm {name}: looked in {}, {} and {}; download it with `hullr vm install` (or build it with `vm/build.sh --install`)",
                 candidates[0].display(),
@@ -151,6 +188,32 @@ pub fn kernel_cmdline(shares: &[GuestShare], rosetta: bool) -> String {
 mod tests {
     use super::*;
     use hullr_core::paths::Paths;
+
+    #[test]
+    fn boot_files_report_their_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().join("root"));
+        let files = VmFiles::new(&paths);
+        let exe = dir.path().join("pkg/bin/hullr");
+        let share = dir.path().join("pkg/bin/../share/hullr/vm");
+        std::fs::create_dir_all(dir.path().join("pkg/bin")).unwrap();
+        std::fs::create_dir_all(&share).unwrap();
+        std::fs::write(share.join("kernel"), b"k").unwrap();
+        std::fs::write(share.join("initrd"), b"i").unwrap();
+        let ((_, ks), (_, is)) = locate_boot_files(&files, &VmConfig::default(), &exe).unwrap();
+        assert_eq!((ks, is), (BootSource::Packaged, BootSource::Packaged));
+
+        // A dev override kernel wins and is named as such; initrd stays packaged.
+        std::fs::create_dir_all(&files.dir).unwrap();
+        std::fs::write(files.kernel(), b"k").unwrap();
+        let ((k, ks), (_, is)) = locate_boot_files(&files, &VmConfig::default(), &exe).unwrap();
+        assert_eq!((k, ks, is), (files.kernel(), BootSource::DevOverride, BootSource::Packaged));
+
+        let cfg = VmConfig { initrd: Some(share.join("initrd")), ..VmConfig::default() };
+        let (_, (_, is)) = locate_boot_files(&files, &cfg, &exe).unwrap();
+        assert_eq!(is, BootSource::Config);
+        assert_eq!(BootSource::DevOverride.to_string(), "dev override");
+    }
 
     #[test]
     fn boot_files_lookup_order() {

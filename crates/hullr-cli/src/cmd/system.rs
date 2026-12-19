@@ -151,18 +151,111 @@ pub async fn events(api: &dyn Api, a: EventsArgs) -> Result<i32> {
     }
 }
 
+/// `hullr version`: client and engine versions, plus where the local files
+/// live (the hullr binary and, on macOS, the VM process and boot files).
 pub async fn version(api: &dyn Api, a: FormatArg) -> Result<i32> {
     let i = api.info().await?;
     let client = env!("CARGO_PKG_VERSION");
+    let exe = std::env::current_exe().ok();
+    let exe = exe.map(|e| e.canonicalize().unwrap_or(e));
+    let vm = if cfg!(target_os = "macos") { Some(vm_details(exe.as_deref())) } else { None };
     let v = json!({
-        "Client": { "Version": client, "ApiVersion": API_VERSION, "Os": std::env::consts::OS, "Arch": Platform::host().architecture },
+        "Client": {
+            "Version": client, "ApiVersion": API_VERSION, "Os": std::env::consts::OS,
+            "Arch": Platform::host().architecture, "Path": exe,
+        },
         "Server": { "Version": i.version, "Os": i.os, "Arch": i.host_platform.architecture, "Mode": i.mode },
+        "VM": vm,
     });
     match a.format.as_deref() {
         Some(t) => println!("{}", output::format::object(t, &v)?),
-        None => println!("Client: {client} ({})\nEngine: {} ({}, {})", std::env::consts::OS, i.version, i.host_platform, i.mode),
+        None => print!("{}", version_text(&v, &i.host_platform.to_string())),
     }
     Ok(0)
+}
+
+/// The VM's state, the binary its host process runs, and the kernel and
+/// initrd that binary boots (next to `exe` when no VM is running).
+fn vm_details(exe: Option<&std::path::Path>) -> Value {
+    let paths = hullr_core::paths::Paths::from_env();
+    let files = hullr_vm::VmFiles::new(&paths);
+    let (state, pid) = match hullr_vm::status(&paths) {
+        hullr_vm::VmStatus::Stopped => ("stopped", None),
+        hullr_vm::VmStatus::Starting => ("starting", None),
+        hullr_vm::VmStatus::Running { pid } => ("running", Some(pid)),
+    };
+    let host = pid.and_then(pid_path);
+    let boot_exe = host.as_deref().map(std::path::Path::new).or(exe);
+    let boot = boot_exe.map(|e| hullr_vm::boot::locate_boot_files(&files, &hullr_vm::load_config(&paths), e));
+    let file = |f: Option<(std::path::PathBuf, hullr_vm::boot::BootSource)>| {
+        f.map(|(p, s)| json!({ "Path": p, "Source": s.to_string() }))
+    };
+    let (kernel, initrd, error) = match boot {
+        Some(Ok((k, i))) => (file(Some(k)), file(Some(i)), None),
+        Some(Err(e)) => (None, None, Some(e.to_string())),
+        None => (None, None, Some("cannot find the running hullr binary".to_string())),
+    };
+    json!({
+        "State": state, "Pid": pid, "HostBinary": host,
+        "Kernel": kernel, "Initrd": initrd, "BootError": error,
+    })
+}
+
+/// The executable path of process `pid` (macOS only).
+fn pid_path(pid: u32) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        // SAFETY: buf is valid for buf.len() bytes, which is what we pass.
+        let n = unsafe { libc::proc_pidpath(pid as i32, buf.as_mut_ptr().cast(), buf.len() as u32) };
+        if n <= 0 {
+            return None;
+        }
+        buf.truncate(n as usize);
+        String::from_utf8(buf).ok()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// Human-readable `hullr version` output from its JSON form.
+fn version_text(v: &Value, platform: &str) -> String {
+    let s = |x: &Value| x.as_str().unwrap_or("?").to_string();
+    let (c, e) = (&v["Client"], &v["Server"]);
+    let mut out = format!("Client: {} ({})\n", s(&c["Version"]), s(&c["Os"]));
+    out += &format!("  Binary: {}\n", s(&c["Path"]));
+    out += &format!("Engine: {} ({platform}, {})\n", s(&e["Version"]), s(&e["Mode"]));
+    let vm = &v["VM"];
+    if !vm.is_null() {
+        match vm["Pid"].as_u64() {
+            Some(pid) => out += &format!("VM: {} (pid {pid})\n", s(&vm["State"])),
+            None => out += &format!("VM: {}\n", s(&vm["State"])),
+        }
+        if !vm["HostBinary"].is_null() {
+            out += &format!("  Host binary: {}\n", s(&vm["HostBinary"]));
+        }
+        for (label, key) in [("Kernel", "Kernel"), ("Initrd", "Initrd")] {
+            let f = &vm[key];
+            if !f.is_null() {
+                out += &format!("  {label}: {} ({})\n", s(&f["Path"]), s(&f["Source"]));
+            }
+        }
+        if !vm["BootError"].is_null() {
+            out += &format!("  Boot files: {}\n", s(&vm["BootError"]));
+        }
+    }
+    if c["Version"] != e["Version"] {
+        let fix = if vm.is_null() { "restart the hullr daemon" } else { "run `hullr vm restart`" };
+        out += &format!(
+            "Warning: the engine ({}) is not the client's version ({}); {fix} to load it.\n",
+            s(&e["Version"]),
+            s(&c["Version"])
+        );
+    }
+    out
 }
 
 pub async fn run(api: &dyn Api, s: SystemCmd) -> Result<i32> {
@@ -320,6 +413,42 @@ pub async fn emulation_enable(_g: &Global) -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn version_json(engine: &str, vm: Value) -> Value {
+        json!({
+            "Client": { "Version": "0.0.8", "Os": "macos", "Path": "/opt/hullr/bin/hullr" },
+            "Server": { "Version": engine, "Mode": "daemon" },
+            "VM": vm,
+        })
+    }
+
+    #[test]
+    fn version_text_shows_paths_and_sources() {
+        let vm = json!({
+            "State": "running", "Pid": 42, "HostBinary": "/old/bin/hullr",
+            "Kernel": { "Path": "/opt/hullr/share/hullr/vm/kernel", "Source": "installed with hullr" },
+            "Initrd": { "Path": "/home/.hullr/vm/initrd", "Source": "dev override" },
+            "BootError": null,
+        });
+        let t = version_text(&version_json("0.0.8", vm), "linux/arm64/v8");
+        assert!(t.contains("Client: 0.0.8 (macos)\n  Binary: /opt/hullr/bin/hullr"), "{t}");
+        assert!(t.contains("Engine: 0.0.8 (linux/arm64/v8, daemon)"), "{t}");
+        assert!(t.contains("VM: running (pid 42)\n  Host binary: /old/bin/hullr"), "{t}");
+        assert!(t.contains("Kernel: /opt/hullr/share/hullr/vm/kernel (installed with hullr)"), "{t}");
+        assert!(t.contains("Initrd: /home/.hullr/vm/initrd (dev override)"), "{t}");
+        assert!(!t.contains("Warning"), "{t}");
+    }
+
+    #[test]
+    fn version_text_warns_on_old_engine() {
+        let vm = json!({ "State": "stopped", "Pid": null, "HostBinary": null, "Kernel": null,
+                         "Initrd": null, "BootError": "vm kernel: looked in ..." });
+        let t = version_text(&version_json("0.0.7", vm), "linux/arm64/v8");
+        assert!(t.contains("VM: stopped\n  Boot files: vm kernel: looked in"), "{t}");
+        assert!(t.contains("engine (0.0.7) is not the client's version (0.0.8); run `hullr vm restart`"), "{t}");
+        let t = version_text(&version_json("0.0.7", Value::Null), "linux/amd64");
+        assert!(!t.contains("VM:") && t.contains("restart the hullr daemon"), "{t}");
+    }
 
     #[test]
     fn prune_filter_values() {

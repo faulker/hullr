@@ -109,3 +109,10 @@ fn network_commands_parse() {
         assert!(ok(bad).is_err(), "{bad:?}");
     }
 }
+
+#[test]
+fn vm_restart_parses() {
+    use clap::Parser;
+    let cli = super::Cli::try_parse_from(["hullr", "vm", "restart"]).unwrap();
+    assert!(matches!(cli.command, super::Command::Vm(super::VmCmd::Restart)));
+}

@@ -119,6 +119,8 @@ pub struct ServiceUnit {
 pub enum VmCmd {
     Start,
     Stop,
+    /// Stop the VM and start it again (picks up updated VM files and settings)
+    Restart,
     Status,
     /// Download this version's VM kernel and initrd (done automatically on first start)
     Install {

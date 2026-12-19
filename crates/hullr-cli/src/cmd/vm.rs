@@ -1,10 +1,12 @@
 //! `hullr vm ...` (macOS).
 
-use crate::cli::VmCmd;
+use super::services;
+use crate::cli::{Global, VmCmd};
 use anyhow::Result;
 use hullr_core::paths::Paths;
 
-pub async fn run(c: VmCmd) -> Result<i32> {
+/// Run a `hullr vm` subcommand.
+pub async fn run(c: VmCmd, g: &Global) -> Result<i32> {
     let paths = Paths::from_env();
     match c {
         VmCmd::Start => {
@@ -18,6 +20,19 @@ pub async fn run(c: VmCmd) -> Result<i32> {
         VmCmd::Stop => {
             hullr_vm::stop(&paths).await?;
             println!("VM stopped");
+        }
+        VmCmd::Restart => {
+            // Same path as `hullr update`: launchd-managed VMs are kickstarted,
+            // others are started directly. A stopped VM is simply started.
+            let exe = std::env::current_exe()?;
+            let found = services::detect(&paths, g, &exe).await;
+            if found.is_empty() {
+                crate::connect::start_vm(&paths).await?;
+                println!("hullr VM running");
+            } else {
+                services::stop(&found, &paths, g).await?;
+                services::start(&found, &paths, g).await?;
+            }
         }
         VmCmd::Status => match hullr_vm::status(&paths) {
             hullr_vm::VmStatus::Stopped => println!("stopped"),
@@ -41,7 +56,7 @@ pub async fn run(c: VmCmd) -> Result<i32> {
             }
             if changed {
                 hullr_vm::save_config(&paths, &cfg)?;
-                eprintln!("Saved. Restart the VM to apply: hullr vm stop && hullr vm start");
+                eprintln!("Saved. Restart the VM to apply: hullr vm restart");
             }
             println!("{}", serde_json::to_string_pretty(&cfg)?);
         }
