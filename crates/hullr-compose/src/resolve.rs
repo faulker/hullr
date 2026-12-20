@@ -2,7 +2,7 @@
 
 use crate::interpolate::{interpolate, parse_dotenv};
 use crate::units::{duration_secs_ceil, parse_bytes};
-use crate::{shell, BuildDef, Dependency, DependsCondition, NetworkDef, SecretRef, SecretSource, Service, ServiceNetwork, VolumeDef};
+use crate::{shell, BuildDef, ServicePull, Dependency, DependsCondition, NetworkDef, SecretRef, SecretSource, Service, ServiceNetwork, VolumeDef};
 use hullr_core::{
     DeviceMapping,
     normalize, Error, HealthOverride, Mount, MountKind, PortMapping, Protocol, RestartPolicy, Result,
@@ -19,11 +19,11 @@ const SUPPORTED: &[&str] = &[
     "hostname", "platform", "labels", "tty", "stdin_open", "extra_hosts", "profiles",
     "mem_limit", "cpus", "tmpfs", "cap_add", "cap_drop", "devices",
     "network_mode", "networks", "shm_size", "group_add", "security_opt",
-    "dns", "dns_search", "dns_opt",
+    "dns", "dns_search", "dns_opt", "pull_policy",
 ];
 /// Keys that are accepted and ignored without a warning (they carry no
 /// meaning for hullr).
-const SILENT: &[&str] = &["expose", "deploy", "pull_policy", "init"];
+const SILENT: &[&str] = &["expose", "deploy", "init"];
 
 pub struct Ctx<'a> {
     pub dir: &'a Path,
@@ -293,6 +293,8 @@ pub fn resolve_service(ctx: &mut Ctx, name: &str, m: &Mapping) -> Result<Service
         }
     }
 
+    let pull_policy = resolve_pull_policy(ctx, name, text("pull_policy")?, build.is_some())?;
+
     Ok(Service {
         name: name.to_string(),
         image,
@@ -328,6 +330,7 @@ pub fn resolve_service(ctx: &mut Ctx, name: &str, m: &Mapping) -> Result<Service
         dns_opt: get("dns_opt").map(|v| string_list(name, "dns_opt", v)).transpose()?.unwrap_or_default(),
         group_add: get("group_add").map(|v| string_list(name, "group_add", v)).transpose()?.unwrap_or_default(),
         security_opt,
+        pull_policy,
     })
 }
 
@@ -360,8 +363,11 @@ fn resolve_build(ctx: &mut Ctx, svc: &str, v: &Value) -> Result<BuildDef> {
         }
         _ => return Err(invalid(svc, "'build' must be a string or map")),
     };
-    let (mut secrets, mut ssh) = (Vec::new(), Vec::new());
+    let (mut secrets, mut ssh, mut pull) = (Vec::new(), Vec::new(), false);
     if let Value::Mapping(m) = v {
+        if let Some(p) = m.get("pull").filter(|v| !v.is_null()) {
+            pull = as_bool(p).ok_or_else(|| invalid(svc, "'build.pull' must be a boolean"))?;
+        }
         for k in m.keys().filter_map(Value::as_str) {
             if !BUILD_KEYS.contains(&k) && !k.starts_with("x-") {
                 ctx.warnings.push(format!("service '{svc}': unsupported build key '{k}' ignored"));
@@ -404,7 +410,31 @@ fn resolve_build(ctx: &mut Ctx, svc: &str, v: &Value) -> Result<BuildDef> {
             out.insert(k, v);
         }
     }
-    Ok(BuildDef { context, dockerfile, dockerfile_inline: inline, args: out, target, secrets, ssh })
+    Ok(BuildDef { context, dockerfile, dockerfile_inline: inline, args: out, target, secrets, ssh, pull })
+}
+
+/// `pull_policy:`. Docker's time-based values (`daily`, `weekly`,
+/// `every_<duration>`) become `always`: hullr checks the registry on every
+/// `up` and only downloads what changed, so there is nothing to schedule.
+fn resolve_pull_policy(ctx: &mut Ctx, svc: &str, v: Option<String>, has_build: bool) -> Result<ServicePull> {
+    let Some(v) = v else { return Ok(ServicePull::Missing) };
+    let p = match v.as_str() {
+        "missing" | "if_not_present" => ServicePull::Missing,
+        "always" => ServicePull::Always,
+        "never" => ServicePull::Never,
+        "build" => ServicePull::Build,
+        "daily" | "weekly" => ServicePull::Always,
+        o if o.starts_with("every_") => ServicePull::Always,
+        o => return Err(invalid(svc, format!("unknown pull_policy '{o}' (always, missing, never, build)"))),
+    };
+    if p == ServicePull::Always && v != "always" {
+        ctx.warnings.push(format!("service '{svc}': pull_policy '{v}' treated as 'always' (hullr checks for a newer image on every up)"));
+    }
+    if p == ServicePull::Build && !has_build {
+        ctx.warnings.push(format!("service '{svc}': pull_policy 'build' needs a 'build' section; treated as 'missing'"));
+        return Ok(ServicePull::Missing);
+    }
+    Ok(p)
 }
 
 /// `build:` keys that are understood or safe to ignore.

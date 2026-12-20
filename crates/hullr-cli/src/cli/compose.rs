@@ -3,6 +3,9 @@
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
 
+/// Values for `--pull`, as in Docker.
+const PULL_VALUES: [&str; 3] = ["always", "missing", "never"];
+
 #[derive(Args, Debug)]
 pub struct ComposeArgs {
     /// Compose file(s)
@@ -32,6 +35,9 @@ pub enum ComposeCmd {
         /// Don't start dependencies of the named services
         #[arg(long)]
         no_deps: bool,
+        /// Pull images before starting: always, missing or never (default: each service's pull_policy)
+        #[arg(long, value_parser = PULL_VALUES)]
+        pull: Option<String>,
         services: Vec<String>,
     },
     /// Stop and remove services
@@ -51,7 +57,12 @@ pub enum ComposeCmd {
         services: Vec<String>,
     },
     /// Build service images
-    Build { services: Vec<String> },
+    Build {
+        /// Always re-pull the base images
+        #[arg(long)]
+        pull: bool,
+        services: Vec<String>,
+    },
     /// Pull service images
     Pull {
         /// Skip services that have a build section
@@ -104,6 +115,9 @@ pub struct ComposeRunArgs {
     /// Build the service image before running
     #[arg(long)]
     pub build: bool,
+    /// Pull the image before running: always, missing or never (default: the service's pull_policy)
+    #[arg(long, value_parser = PULL_VALUES)]
+    pub pull: Option<String>,
     /// Container name (default `<project>-<service>-run-<id>`)
     #[arg(long)]
     pub name: Option<String>,

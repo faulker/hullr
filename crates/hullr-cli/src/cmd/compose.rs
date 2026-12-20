@@ -6,6 +6,7 @@ use crate::cli::{ComposeArgs, ComposeCmd, ComposeRunArgs};
 use crate::output::{self, table};
 use anyhow::{Context, Result};
 use futures::StreamExt;
+use hullr_compose::ServicePull;
 use hullr_core::*;
 use std::path::PathBuf;
 
@@ -13,6 +14,15 @@ use std::path::PathBuf;
 /// `--ignore-buildable` skips services that have a build section.
 fn pulls(has_image: bool, has_build: bool, ignore_buildable: bool) -> bool {
     has_image && !(ignore_buildable && has_build)
+}
+
+/// A `--pull` value (clap has already checked it).
+fn pull_policy(v: &str) -> PullPolicy {
+    match v {
+        "always" => PullPolicy::Always,
+        "never" => PullPolicy::Never,
+        _ => PullPolicy::Missing,
+    }
 }
 
 fn options(c: &ComposeArgs, services: Vec<String>) -> Result<ComposeOptions> {
@@ -32,6 +42,7 @@ fn options(c: &ComposeArgs, services: Vec<String>) -> Result<ComposeOptions> {
         build: false,
         force_recreate: false,
         no_deps: false,
+        pull: None,
         ssh: None,
         remove_volumes: false,
         // The daemon's own environment is not the user's: send ours along.
@@ -50,11 +61,12 @@ fn load(opts: &ComposeOptions) -> Result<hullr_compose::Project> {
 
 pub async fn run(api: &dyn Api, c: ComposeArgs) -> Result<i32> {
     match &c.command {
-        ComposeCmd::Up { detach, build, force_recreate, no_deps, services } => {
+        ComposeCmd::Up { detach, build, force_recreate, no_deps, pull, services } => {
             let mut opts = options(&c, services.clone())?;
             opts.build = *build;
             opts.force_recreate = *force_recreate;
             opts.no_deps = *no_deps;
+            opts.pull = pull.as_deref().map(pull_policy);
             // Agents for the services that will start. The engine reports
             // load problems, so errors are left to it.
             let (order, wanted) = hullr_compose::load(&opts)
@@ -120,7 +132,7 @@ pub async fn run(api: &dyn Api, c: ComposeArgs) -> Result<i32> {
             follow_logs(api, &st, *follow, *tail).await?;
             Ok(0)
         }
-        ComposeCmd::Build { services } => {
+        ComposeCmd::Build { pull, services } => {
             let opts = options(&c, services.clone())?;
             let project = &load(&opts)?;
             for (name, svc) in &project.services {
@@ -130,7 +142,8 @@ pub async fn run(api: &dyn Api, c: ComposeArgs) -> Result<i32> {
                 let Some(b) = &svc.build else { continue };
                 eprintln!("{} {name}", output::bold("Building"));
                 with_ssh(api, agents(&b.ssh)?, |ssh| async move {
-                    let bo = project.build_options(name, b, ssh.as_ref())?;
+                    let mut bo = project.build_options(name, b, ssh.as_ref())?;
+                    bo.pull |= *pull;
                     Ok(api.build_image(bo, output::progress_printer()).await?)
                 })
                 .await?;
@@ -235,19 +248,29 @@ async fn run_one_off(api: &dyn Api, c: &ComposeArgs, r: &ComposeRunArgs) -> Resu
         let up = ComposeOptions { services: deps, build: r.build, ..options(c, vec![])? };
         api.compose_up(up, output::progress_printer()).await?;
     }
+    let policy = run_pull(r.pull.as_deref(), svc.pull_policy);
     if let Some(b) = &svc.build {
         let img = project.image_name(&r.service);
-        if r.build || api.inspect_image(&img).await.is_err() {
+        if r.build || policy == ServicePull::Build || api.inspect_image(&img).await.is_err() {
             eprintln!("{} {}", output::bold("Building"), r.service);
             with_ssh(api, agents(&b.ssh)?, |ssh| async move {
-                let bo = project.build_options(&r.service, b, ssh.as_ref())?;
+                let mut bo = project.build_options(&r.service, b, ssh.as_ref())?;
+                bo.pull |= policy == ServicePull::Always;
                 Ok(api.build_image(bo, output::progress_printer()).await?)
             })
             .await?;
         }
     }
     let tty = !r.no_tty && !r.detach && std::io::IsTerminal::is_terminal(&std::io::stdin());
-    let spec = one_off_spec(project, r, tty, &new_id())?;
+    let mut spec = one_off_spec(project, r, tty, &new_id())?;
+    // Build services use the image just built (or already there).
+    if svc.build.is_none() {
+        spec.pull = match policy {
+            ServicePull::Always => PullPolicy::Always,
+            ServicePull::Never => PullPolicy::Never,
+            ServicePull::Missing | ServicePull::Build => PullPolicy::Missing,
+        };
+    }
     let id = api.create_container(spec, output::progress_printer()).await?;
     if r.detach {
         if let Err(e) = api.start_container(&id, false).await {
@@ -267,6 +290,16 @@ async fn run_one_off(api: &dyn Api, c: &ComposeArgs, r: &ComposeRunArgs) -> Resu
         let _ = api.remove_container(&id, true).await;
     }
     Ok(normalize_exit(code))
+}
+
+/// `compose run`'s pull policy: `--pull` wins over the service's `pull_policy`.
+fn run_pull(flag: Option<&str>, service: ServicePull) -> ServicePull {
+    match flag.map(pull_policy) {
+        Some(PullPolicy::Always) => ServicePull::Always,
+        Some(PullPolicy::Never) => ServicePull::Never,
+        Some(PullPolicy::Missing) => ServicePull::Missing,
+        None => service,
+    }
 }
 
 /// The one-off container spec: the service's own, with `run` overrides, a
@@ -333,7 +366,8 @@ async fn follow_logs(api: &dyn Api, st: &ComposeStatus, follow: bool, tail: Opti
 
 #[cfg(test)]
 mod tests {
-    use super::{config_text, one_off_spec, pulls};
+    use super::{config_text, one_off_spec, pull_policy, pulls, run_pull};
+    use hullr_compose::ServicePull;
     use crate::cli::{Cli, Command, ComposeCmd, ComposeRunArgs};
     use clap::Parser;
     use hullr_core::*;
@@ -406,6 +440,35 @@ mod tests {
         assert!(!pulls(true, true, true));
         assert!(pulls(true, false, true));
         assert!(!pulls(false, true, false));
+    }
+
+    #[test]
+    fn up_build_and_run_parse_pull() {
+        let cli = Cli::try_parse_from(["hullr", "compose", "up", "--build", "--force-recreate", "--pull", "always", "-d", "web"]).unwrap();
+        let Command::Compose(c) = cli.command else { panic!("not compose") };
+        let ComposeCmd::Up { pull, build, services, .. } = c.command else { panic!("not up") };
+        assert_eq!(pull.as_deref(), Some("always"));
+        assert!(build);
+        assert_eq!(services, ["web"]);
+        assert!(Cli::try_parse_from(["hullr", "compose", "up", "--pull", "daily"]).is_err());
+
+        let cli = Cli::try_parse_from(["hullr", "compose", "build", "--pull", "web"]).unwrap();
+        let Command::Compose(c) = cli.command else { panic!("not compose") };
+        let ComposeCmd::Build { pull, services } = c.command else { panic!("not build") };
+        assert!(pull);
+        assert_eq!(services, ["web"]);
+
+        assert_eq!(run_args(&["--pull", "never", "web"]).pull.as_deref(), Some("never"));
+    }
+
+    #[test]
+    fn pull_flag_overrides_the_service_policy() {
+        assert_eq!(pull_policy("always"), PullPolicy::Always);
+        assert_eq!(pull_policy("never"), PullPolicy::Never);
+        assert_eq!(pull_policy("missing"), PullPolicy::Missing);
+        assert_eq!(run_pull(None, ServicePull::Always), ServicePull::Always);
+        assert_eq!(run_pull(Some("never"), ServicePull::Always), ServicePull::Never);
+        assert_eq!(run_pull(Some("always"), ServicePull::Build), ServicePull::Always);
     }
 
     #[test]

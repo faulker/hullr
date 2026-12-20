@@ -936,3 +936,52 @@ fn dns_lists_merge_across_files() {
     assert_eq!(p.services["a"].dns_search, ["a.test", "b.test"]);
     assert_eq!(p.services["a"].dns_opt, ["ndots:1", "timeout:2"]);
 }
+
+#[test]
+fn pull_policy_values() {
+    let pol = |v: &str| ok(&format!("services: {{a: {{image: x, pull_policy: {v}}}}}")).services["a"].pull_policy;
+    assert_eq!(ok("services: {a: {image: x}}").services["a"].pull_policy, ServicePull::Missing);
+    assert_eq!(pol("always"), ServicePull::Always);
+    assert_eq!(pol("missing"), ServicePull::Missing);
+    assert_eq!(pol("if_not_present"), ServicePull::Missing);
+    assert_eq!(pol("never"), ServicePull::Never);
+    assert!(ok("services: {a: {image: x, pull_policy: always}}").warnings.is_empty());
+    let e = load_one("services: {a: {image: x, pull_policy: sometimes}}").unwrap_err();
+    assert!(e.to_string().contains("'a'") && e.to_string().contains("sometimes"));
+}
+
+#[test]
+fn time_based_pull_policies_become_always() {
+    for v in ["daily", "weekly", "every_12h"] {
+        let p = ok(&format!("services: {{a: {{image: x, pull_policy: {v}}}}}"));
+        assert_eq!(p.services["a"].pull_policy, ServicePull::Always, "{v}");
+        assert!(p.warnings.iter().any(|w| w.contains(v) && w.contains("'always'")), "{:?}", p.warnings);
+    }
+}
+
+#[test]
+fn pull_policy_build_needs_a_build_section() {
+    let p = ok("services: {a: {image: x, pull_policy: build}}");
+    assert_eq!(p.services["a"].pull_policy, ServicePull::Missing);
+    assert!(p.warnings.iter().any(|w| w.contains("'build' section")));
+    let p = ok("services: {a: {build: ., pull_policy: build}}");
+    assert_eq!(p.services["a"].pull_policy, ServicePull::Build);
+}
+
+#[test]
+fn build_pull_reaches_the_builder() {
+    let p = ok("services: {a: {build: {context: ., pull: true}}, b: {build: .}}");
+    let a = p.services["a"].build.as_ref().unwrap();
+    assert!(a.pull);
+    assert!(p.build_options("a", a, None).unwrap().pull);
+    let b = p.services["b"].build.as_ref().unwrap();
+    assert!(!b.pull && !p.build_options("b", b, None).unwrap().pull);
+    assert!(load_one("services: {a: {build: {context: ., pull: maybe}}}").is_err());
+}
+
+#[test]
+fn pull_policy_does_not_change_the_config_hash() {
+    let a = ok("services: {a: {image: x}}").config_hash("a");
+    let b = ok("services: {a: {image: x, pull_policy: always}}").config_hash("a");
+    assert_eq!(a, b);
+}
