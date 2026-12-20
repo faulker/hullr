@@ -160,7 +160,6 @@ compose build --memory -m	phase 5
 compose build --no-cache	phase 5
 compose build --print	phase 5
 compose build --provenance	phase 5
-compose build --pull	phase 5
 compose build --push	phase 5
 compose build --quiet -q	phase 5
 compose build --sbom	phase 5
@@ -234,7 +233,6 @@ compose run --interactive -i	phase 5
 compose run --label -l	phase 5
 compose run --no-recreate	phase 5
 compose run --publish -p	phase 5
-compose run --pull	phase 5
 compose run --quiet -q	phase 5
 compose run --quiet-build	phase 5
 compose run --quiet-pull	phase 5
@@ -263,7 +261,6 @@ compose up --no-build	phase 5
 compose up --no-log-prefix	phase 5
 compose up --no-recreate	phase 5
 compose up --no-start	phase 5
-compose up --pull	phase 5
 compose up --quiet-build	phase 5
 compose up --quiet-pull	phase 5
 compose up --remove-orphans	phase 5

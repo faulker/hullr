@@ -4,7 +4,8 @@ use crate::{health, records, records::Record, volumes, Engine};
 use hullr_core::api::{Progress, ProgressFn};
 use hullr_core::labels::{CONFIG_HASH, ONEOFF, PROJECT, SERVICE};
 use hullr_core::*;
-use hullr_compose::{DependsCondition, Project};
+use hullr_compose::{DependsCondition, Project, ServicePull};
+use std::collections::HashMap;
 use std::time::Duration;
 
 fn status(engine: &Engine, msg: String, progress: &ProgressFn) {
@@ -29,6 +30,28 @@ fn service_record<'a>(recs: &'a [Record], service: &str) -> Option<&'a Record> {
 /// a named service are not forced.
 fn force_recreate(opts: &ComposeOptions, svc: &str) -> bool {
     opts.force_recreate && (opts.services.is_empty() || opts.services.iter().any(|s| s == svc))
+}
+
+/// The pull policy `up` uses for a service: `--pull` wins over `pull_policy:`.
+fn effective_pull(cli: Option<PullPolicy>, service: ServicePull) -> ServicePull {
+    match cli {
+        Some(PullPolicy::Always) => ServicePull::Always,
+        Some(PullPolicy::Missing) => ServicePull::Missing,
+        Some(PullPolicy::Never) => ServicePull::Never,
+        None => service,
+    }
+}
+
+/// Whether an existing service container can stay: same config, and running
+/// the image the service resolves to now (a pull or build may have replaced
+/// it). An unknown image id never forces a recreate.
+fn keeps_container(r: &Record, hash: &str, image_id: Option<&str>, force: bool) -> bool {
+    !force && r.label(CONFIG_HASH) == Some(hash) && image_id.map_or(true, |id| id == r.image_id)
+}
+
+/// Whether an image reference names a digest, so nothing newer can exist.
+fn pinned(image: &str) -> bool {
+    ImageRef::parse(image).map(|r| r.digest.is_some()).unwrap_or(false)
 }
 
 pub async fn up(engine: &Engine, opts: ComposeOptions, progress: ProgressFn) -> Result<ComposeStatus> {
@@ -59,9 +82,14 @@ async fn up_inner(engine: &Engine, opts: ComposeOptions, progress: ProgressFn) -
         }
     }
 
-    // Images: build what needs building, pull what is missing.
+    // Images: build what needs building, pull per each service's policy.
+    // All of this happens before any container is touched, so a failed pull
+    // leaves the running ones alone.
+    let mut image_ids = HashMap::new();
     for svc in &order {
-        ensure_service_image(engine, &project, svc, opts.build, opts.ssh.as_ref(), &progress).await?;
+        if let Some(id) = ensure_service_image(engine, &project, svc, &opts, &progress).await? {
+            image_ids.insert(svc.clone(), id);
+        }
     }
 
     // One sandbox per network (the project's `default` one, its other
@@ -87,7 +115,7 @@ async fn up_inner(engine: &Engine, opts: ComposeOptions, progress: ProgressFn) -
         let hash = project.config_hash(svc);
         let existing = project_records(engine, &project.name);
         if let Some(r) = service_record(&existing, svc) {
-            if !force_recreate(&opts, svc) && r.label(CONFIG_HASH) == Some(hash.as_str()) {
+            if keeps_container(r, &hash, image_ids.get(svc).map(String::as_str), force_recreate(&opts, svc)) {
                 if engine.is_running(&r.id) {
                     status(engine, format!("Container {} Running", r.name), &progress);
                 } else {
@@ -114,27 +142,39 @@ async fn up_inner(engine: &Engine, opts: ComposeOptions, progress: ProgressFn) -
     ps_project(engine, &project)
 }
 
+/// Build or pull the service's image as its pull policy says, returning the
+/// id it resolves to (`None` for a build service whose image is not built).
 async fn ensure_service_image(
     engine: &Engine,
     project: &Project,
     svc: &str,
-    force_build: bool,
-    ssh: Option<&SshForward>,
+    opts: &ComposeOptions,
     progress: &ProgressFn,
-) -> Result<()> {
+) -> Result<Option<String>> {
     let service = &project.services[svc];
     let image = project.image_name(svc);
     let platform = service.platform.as_deref().map(Platform::parse).transpose()?;
+    let policy = effective_pull(opts.pull, service.pull_policy);
     if let Some(b) = &service.build {
-        if force_build || engine.images.find(&image, platform.as_ref())?.is_none() {
+        let existing = engine.images.find(&image, platform.as_ref())?;
+        if opts.build || policy == ServicePull::Build || existing.is_none() {
             status(engine, format!("Building {svc}"), progress);
-            let opts = project.build_options(svc, b, ssh)?;
-            engine.build_in_session(&opts, progress.clone()).await?;
+            let mut bo = project.build_options(svc, b, opts.ssh.as_ref())?;
+            // `--pull always` / `pull_policy: always` also refresh the base images.
+            bo.pull |= policy == ServicePull::Always;
+            return Ok(Some(engine.build_in_session(&bo, progress.clone()).await?.id));
         }
-        return Ok(());
+        return Ok(existing.map(|i| i.info.id));
     }
-    engine.ensure_image(&image, platform.as_ref(), PullPolicy::Missing, progress.clone()).await?;
-    Ok(())
+    let mut pull = match policy {
+        ServicePull::Always => PullPolicy::Always,
+        ServicePull::Never => PullPolicy::Never,
+        ServicePull::Missing | ServicePull::Build => PullPolicy::Missing,
+    };
+    if pull == PullPolicy::Always && pinned(&image) {
+        pull = PullPolicy::Missing;
+    }
+    Ok(Some(engine.ensure_image(&image, platform.as_ref(), pull, progress.clone()).await?.info.id))
 }
 
 async fn wait_dependency(
@@ -294,6 +334,34 @@ mod tests {
         let recs = vec![rec("run1", "web", true), rec("web1", "web", false)];
         assert_eq!(service_record(&recs, "web").map(|r| r.id.as_str()), Some("web1"));
         assert!(service_record(&recs[..1], "web").is_none());
+    }
+
+    #[test]
+    fn cli_pull_overrides_pull_policy() {
+        assert_eq!(effective_pull(None, ServicePull::Always), ServicePull::Always);
+        assert_eq!(effective_pull(None, ServicePull::Build), ServicePull::Build);
+        assert_eq!(effective_pull(Some(PullPolicy::Always), ServicePull::Missing), ServicePull::Always);
+        assert_eq!(effective_pull(Some(PullPolicy::Never), ServicePull::Always), ServicePull::Never);
+        assert_eq!(effective_pull(Some(PullPolicy::Missing), ServicePull::Build), ServicePull::Missing);
+    }
+
+    #[test]
+    fn new_image_recreates_the_container() {
+        let mut r = rec("web1", "web", false);
+        r.image_id = "sha256:old".into();
+        r.spec.labels.insert(CONFIG_HASH.into(), "h".into());
+        assert!(keeps_container(&r, "h", Some("sha256:old"), false));
+        assert!(keeps_container(&r, "h", None, false));
+        assert!(!keeps_container(&r, "h", Some("sha256:new"), false));
+        assert!(!keeps_container(&r, "other", Some("sha256:old"), false));
+        assert!(!keeps_container(&r, "h", Some("sha256:old"), true));
+    }
+
+    #[test]
+    fn digest_refs_are_pinned() {
+        assert!(pinned("nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"));
+        assert!(!pinned("nginx"));
+        assert!(!pinned("ghcr.io/advplyr/audiobookshelf:latest"));
     }
 
     #[test]

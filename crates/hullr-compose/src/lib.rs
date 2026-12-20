@@ -82,6 +82,23 @@ pub struct BuildDef {
     pub secrets: Vec<SecretRef>,
     /// `id` or `id=socket`, as in `build --ssh`.
     pub ssh: Vec<String>,
+    /// `build.pull: true`: always re-fetch the `FROM` images.
+    pub pull: bool,
+}
+
+/// A service's `pull_policy:`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ServicePull {
+    /// Pull only when the image is not on disk (Docker's default).
+    #[default]
+    Missing,
+    /// Check the registry on every `up` and pull a newer image if there is
+    /// one. Docker's `daily`, `weekly` and `every_<duration>` map here too.
+    Always,
+    /// Never pull: the image must already be on disk.
+    Never,
+    /// Rebuild on every `up` (services with a `build:` section).
+    Build,
 }
 
 /// A build secret and where its value comes from.
@@ -167,6 +184,7 @@ pub struct Service {
     pub dns_search: Vec<String>,
     /// `dns_opt:` resolver options.
     pub dns_opt: Vec<String>,
+    pub pull_policy: ServicePull,
 }
 
 const DEFAULT_FILES: &[&str] = &["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
@@ -691,6 +709,7 @@ impl Project {
             platform: platform.map(Platform::parse).transpose()?,
             secrets,
             ssh,
+            pull: b.pull,
             ..Default::default()
         })
     }

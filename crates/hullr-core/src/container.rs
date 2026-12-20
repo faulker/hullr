@@ -782,6 +782,9 @@ pub struct ComposeOptions {
     /// `up --no-deps`: leave the dependencies of `services` alone.
     #[serde(default)]
     pub no_deps: bool,
+    /// `up --pull`: overrides each service's `pull_policy` when set.
+    #[serde(default)]
+    pub pull: Option<PullPolicy>,
     /// `down -v`
     #[serde(default)]
     pub remove_volumes: bool,
