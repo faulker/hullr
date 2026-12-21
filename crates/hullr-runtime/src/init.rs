@@ -171,7 +171,7 @@ fn join_bridge(holder: u32, ip: &str, id: &str, ifname: &str) -> hullr_core::Res
     netlink::link_set_mac(ifname, mac)?;
     netlink::addr_add_v4(ifname, addr, hullr_core::SANDBOX_PREFIX)?;
     netlink::link_set(ifname, None, true)?;
-    crate::net::announce_ipv4(ifname, addr).map_err(|e| rt_err(format!("announce {ip} on {ifname}: {e}")))
+    crate::net::announce_ipv4(ifname, mac, addr).map_err(|e| rt_err(format!("announce {ip} on {ifname}: {e}")))
 }
 
 /// Runs in C. Only returns on error: (exit code, message).

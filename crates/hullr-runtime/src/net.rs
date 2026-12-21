@@ -445,17 +445,13 @@ fn garp_frame(mac: [u8; 6], ip: std::net::Ipv4Addr) -> [u8; 42] {
 }
 
 /// Broadcast a gratuitous ARP so peers replace a stale MAC for `ip`.
+///
+/// `mac` is the address already assigned to `ifname`. This runs in the
+/// container's new netns before sysfs is remounted, so `/sys/class/net`
+/// still belongs to the previous namespace and cannot be used to look up
+/// the link.
 #[cfg(target_os = "linux")]
-pub fn announce_ipv4(ifname: &str, ip: std::net::Ipv4Addr) -> std::io::Result<()> {
-    let mac_s = std::fs::read_to_string(format!("/sys/class/net/{ifname}/address"))?;
-    let parts: Vec<&str> = mac_s.trim().split(':').collect();
-    if parts.len() != 6 {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("bad mac for {ifname}")));
-    }
-    let mut mac = [0u8; 6];
-    for (i, p) in parts.iter().enumerate() {
-        mac[i] = u8::from_str_radix(p, 16).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    }
+pub fn announce_ipv4(ifname: &str, mac: [u8; 6], ip: std::net::Ipv4Addr) -> std::io::Result<()> {
     let frame = garp_frame(mac, ip);
     let ifindex = std::ffi::CString::new(ifname).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
     // SAFETY: socket/bind/sendto on a newly created packet socket; closed below.
@@ -523,9 +519,10 @@ mod tests {
 
     #[test]
     fn garp_frame_announces_own_ip() {
-        let mac = [0x02, 0x42, 10, 90, 70, 220];
+        let mac = hullr_core::sandbox_mac("10.90.70.220").unwrap();
         let ip = std::net::Ipv4Addr::new(10, 90, 70, 220);
         let f = garp_frame(mac, ip);
+        assert_eq!(mac, [0x02, 0x42, 10, 90, 70, 220]);
         assert_eq!(&f[0..6], &[0xff; 6]);
         assert_eq!(&f[6..12], &mac);
         assert_eq!(&f[12..14], &[0x08, 0x06]);
