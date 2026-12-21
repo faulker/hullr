@@ -383,6 +383,8 @@ async fn stop_errors_when_process_still_reported_running() {
     std::fs::write(&state_path, serde_json::to_vec_pretty(&st).unwrap()).unwrap();
     let err = e.rt.stop("stuck", 1).await.unwrap_err();
     assert!(err.to_string().contains("did not stop"), "{err}");
+    assert!(!e.root.join("containers/stuck/stopped").exists(), "a failed stop must not leave the stopped marker");
+    assert!(!e.rt.state("stuck").unwrap().stopped_by_user);
     let _ = decoy.kill();
     let _ = decoy.wait();
     st["pid"] = serde_json::json!(real);

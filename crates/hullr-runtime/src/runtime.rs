@@ -229,26 +229,38 @@ pub async fn stop(rt: &Runtime, id: &str, timeout_secs: u32) -> Result<()> {
     }
     // Intentional stop: unless-stopped must not restart this container.
     std::fs::write(l.stopped(), "")?;
-    if !process_running(&l) {
+    let res = stop_process(&l, &spec, id, timeout_secs).await;
+    if res.is_err() {
+        // The stop did not finish, so it was not a user stop yet. Drop the
+        // marker so the restart policy still applies if the process dies.
+        let _ = std::fs::remove_file(l.stopped());
+    }
+    res
+}
+
+/// Signal the container process and wait for it to exit, escalating to
+/// SIGKILL the way Docker does.
+async fn stop_process(l: &Layout, spec: &RunSpec, id: &str, timeout_secs: u32) -> Result<()> {
+    if !process_running(l) {
         return Ok(());
     }
     if let Some(pid) = l.read_state().ok().and_then(|s| s.pid) {
-        signal_pid(pid, stop_signal(&spec))?;
+        signal_pid(pid, stop_signal(spec))?;
     }
-    if wait_process_gone(&l, Instant::now() + Duration::from_secs(timeout_secs as u64)).await {
+    if wait_process_gone(l, Instant::now() + Duration::from_secs(timeout_secs as u64)).await {
         return Ok(());
     }
     if let Some(pid) = l.read_state().ok().and_then(|s| s.pid).filter(|p| state::is_pid_alive(*p)) {
         signal_pid(pid, libc::SIGKILL)?;
     }
-    if wait_process_gone(&l, Instant::now() + Duration::from_secs(10)).await {
+    if wait_process_gone(l, Instant::now() + Duration::from_secs(10)).await {
         return Ok(());
     }
     // Docker's last resort: SIGKILL the pid directly and wait 2s.
     if let Some(pid) = l.read_state().ok().and_then(|s| s.pid).filter(|p| state::is_pid_alive(*p)) {
         signal_pid(pid, libc::SIGKILL)?;
     }
-    if wait_process_gone(&l, Instant::now() + Duration::from_secs(2)).await {
+    if wait_process_gone(l, Instant::now() + Duration::from_secs(2)).await {
         Ok(())
     } else {
         Err(rt_err(format!("container {id} did not stop")))

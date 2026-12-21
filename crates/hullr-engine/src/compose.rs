@@ -126,10 +126,12 @@ async fn up_inner(engine: &Engine, opts: ComposeOptions, progress: ProgressFn) -
                 continue;
             }
             status(engine, format!("Container {} Recreate", r.name), &progress);
-            // Docker Compose: if stop fails, return the error and leave the
-            // old container as stop left it. Do not create a replacement.
-            hullr_core::Api::stop_container(engine, &r.id, 10).await?;
-            hullr_core::Api::remove_container(engine, &r.id, true).await?;
+            if let Err(e) = retire(engine, &r.id).await {
+                // Never leave the service down: bring the old container back
+                // and report why the recreate failed.
+                restore(engine, &r.id, &r.name, &progress).await;
+                return Err(e);
+            }
         }
         let mut spec = project.container_spec(svc)?;
         spec.labels.insert(CONFIG_HASH.into(), hash);
@@ -142,6 +144,24 @@ async fn up_inner(engine: &Engine, opts: ComposeOptions, progress: ProgressFn) -
         status(engine, format!("Container {name} Started"), &progress);
     }
     ps_project(engine, &project)
+}
+
+/// Stop and remove a container that is being recreated.
+async fn retire(engine: &Engine, id: &str) -> Result<()> {
+    hullr_core::Api::stop_container(engine, id, 10).await?;
+    hullr_core::Api::remove_container(engine, id, true).await
+}
+
+/// Roll back a failed recreate: start the old container again if it still
+/// exists and is not running. Best effort; the caller returns the real error.
+async fn restore(engine: &Engine, id: &str, name: &str, progress: &ProgressFn) {
+    if engine.find_record(id).is_err() || engine.is_running(id) {
+        return;
+    }
+    status(engine, format!("Container {name} Restoring"), progress);
+    if let Err(e) = hullr_core::Api::start_container(engine, id, false).await {
+        status(engine, format!("Container {name} could not be restored: {e}"), progress);
+    }
 }
 
 /// Build or pull the service's image as its pull policy says, returning the
