@@ -294,8 +294,9 @@ pub fn attach(tool: &UserNet, pid: u32, ports: &[PortMapping], api_dir: &Path) -
             let mut helper = NetHelper { child: cmd.spawn().map_err(|e| format!("spawn pasta: {e}"))?, ns_file };
             let child = &mut helper.child;
             // pasta configures the namespace before it starts forwarding;
-            // wait until the tap device has an address (or pasta dies).
-            for _ in 0..200 {
+            // wait until the tap device has a default route (or pasta dies).
+            let mut configured = false;
+            for _ in 0..500 {
                 if let Ok(Some(st)) = child.try_wait() {
                     let mut err = String::new();
                     if let Some(mut e) = child.stderr.take() {
@@ -306,9 +307,15 @@ pub fn attach(tool: &UserNet, pid: u32, ports: &[PortMapping], api_dir: &Path) -
                     return Err(format!("pasta exited ({st}): {}", err.join("; ")));
                 }
                 if netns_configured(pid) {
+                    configured = true;
                     break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            if !configured {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("pasta did not configure the container network".into());
             }
             // Keep stderr drained so pasta never blocks on a full pipe.
             if let Some(mut e) = child.stderr.take() {
@@ -420,6 +427,77 @@ pub fn loopback_up() -> std::io::Result<()> {
     Ok(())
 }
 
+/// Ethernet + ARP payload announcing `ip` is at `mac` (gratuitous ARP).
+fn garp_frame(mac: [u8; 6], ip: std::net::Ipv4Addr) -> [u8; 42] {
+    let mut f = [0u8; 42];
+    f[0..6].copy_from_slice(&[0xff; 6]);
+    f[6..12].copy_from_slice(&mac);
+    f[12..14].copy_from_slice(&0x0806u16.to_be_bytes());
+    f[14..16].copy_from_slice(&1u16.to_be_bytes()); // Ethernet
+    f[16..18].copy_from_slice(&0x0800u16.to_be_bytes()); // IPv4
+    f[18] = 6;
+    f[19] = 4;
+    f[20..22].copy_from_slice(&1u16.to_be_bytes()); // request
+    f[22..28].copy_from_slice(&mac);
+    f[28..32].copy_from_slice(&ip.octets());
+    f[38..42].copy_from_slice(&ip.octets());
+    f
+}
+
+/// Broadcast a gratuitous ARP so peers replace a stale MAC for `ip`.
+#[cfg(target_os = "linux")]
+pub fn announce_ipv4(ifname: &str, ip: std::net::Ipv4Addr) -> std::io::Result<()> {
+    let mac_s = std::fs::read_to_string(format!("/sys/class/net/{ifname}/address"))?;
+    let parts: Vec<&str> = mac_s.trim().split(':').collect();
+    if parts.len() != 6 {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("bad mac for {ifname}")));
+    }
+    let mut mac = [0u8; 6];
+    for (i, p) in parts.iter().enumerate() {
+        mac[i] = u8::from_str_radix(p, 16).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    }
+    let frame = garp_frame(mac, ip);
+    let ifindex = std::ffi::CString::new(ifname).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+    // SAFETY: socket/bind/sendto on a newly created packet socket; closed below.
+    unsafe {
+        let fd = libc::socket(libc::AF_PACKET, libc::SOCK_RAW | libc::SOCK_CLOEXEC, (libc::ETH_P_ARP as u16).to_be() as i32);
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let idx = libc::if_nametoindex(ifindex.as_ptr());
+        if idx == 0 {
+            let err = std::io::Error::last_os_error();
+            libc::close(fd);
+            return Err(err);
+        }
+        let mut addr: libc::sockaddr_ll = std::mem::zeroed();
+        addr.sll_family = libc::AF_PACKET as u16;
+        addr.sll_protocol = (libc::ETH_P_ARP as u16).to_be();
+        addr.sll_ifindex = idx as i32;
+        addr.sll_halen = 6;
+        addr.sll_addr[..6].copy_from_slice(&[0xff; 6]);
+        let bind = libc::bind(fd, &addr as *const _ as *const libc::sockaddr, std::mem::size_of_val(&addr) as u32);
+        let sent = if bind == 0 {
+            libc::sendto(
+                fd,
+                frame.as_ptr() as *const libc::c_void,
+                frame.len(),
+                0,
+                &addr as *const _ as *const libc::sockaddr,
+                std::mem::size_of_val(&addr) as u32,
+            )
+        } else {
+            -1
+        };
+        let err = std::io::Error::last_os_error();
+        libc::close(fd);
+        if sent < 0 {
+            return Err(err);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -441,6 +519,19 @@ mod tests {
         assert!(!has_default_route(&bridge));
         let pasta = format!("{bridge}tap0\t00000000\t0202000A\t0003\t0\t0\t0\t00000000\n");
         assert!(has_default_route(&pasta));
+    }
+
+    #[test]
+    fn garp_frame_announces_own_ip() {
+        let mac = [0x02, 0x42, 10, 90, 70, 220];
+        let ip = std::net::Ipv4Addr::new(10, 90, 70, 220);
+        let f = garp_frame(mac, ip);
+        assert_eq!(&f[0..6], &[0xff; 6]);
+        assert_eq!(&f[6..12], &mac);
+        assert_eq!(&f[12..14], &[0x08, 0x06]);
+        assert_eq!(&f[22..28], &mac);
+        assert_eq!(&f[28..32], &ip.octets());
+        assert_eq!(&f[38..42], &ip.octets());
     }
 
     #[test]

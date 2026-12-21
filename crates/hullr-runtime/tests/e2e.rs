@@ -542,6 +542,42 @@ async fn sandbox_members_have_own_netns() {
     assert!(!e.root.join("sandboxes/proj").exists());
 }
 
+/// Restarting a member must not leave peers talking to the old veth MAC.
+#[tokio::test]
+#[ignore]
+async fn sandbox_peer_reachable_immediately_after_restart() {
+    let e = env();
+    let n = e.rt.ensure_sandbox("proj", &Default::default()).unwrap();
+    let (srv_ip, cli_ip) = (format!("10.{n}.0.40"), format!("10.{n}.0.41"));
+    let mut srv = spec(&e, "srv", &["sh", "-c", "while true; do echo from-srv | nc -l -p 9000; done"]);
+    srv.network = NetworkMode::Sandbox("proj".into());
+    srv.ip = Some(srv_ip.clone());
+    e.rt.create(&srv).unwrap();
+    e.rt.start("srv", false).await.unwrap();
+    let mut cli = spec(&e, "cli", &["sh", "-c", "sleep 3600"]);
+    cli.network = NetworkMode::Sandbox("proj".into());
+    cli.ip = Some(cli_ip);
+    e.rt.create(&cli).unwrap();
+    e.rt.start("cli", false).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let ping_spec = ExecSpec {
+        cmd: vec!["sh".into(), "-c".into(), format!("ping -c 1 -W 1 {srv_ip}")],
+        kill_on_disconnect: true,
+        ..Default::default()
+    };
+    let (out, code) = drain(e.rt.exec("cli", &ping_spec).await.unwrap()).await;
+    assert_eq!(code, 0, "peer unreachable before restart: {out}");
+    e.rt.stop("srv", 2).await.unwrap();
+    e.rt.start("srv", false).await.unwrap();
+    let (out, code) = drain(e.rt.exec("cli", &ping_spec).await.unwrap()).await;
+    assert_eq!(code, 0, "peer unreachable immediately after restart: {out}");
+    let _ = e.rt.stop("cli", 1).await;
+    let _ = e.rt.stop("srv", 1).await;
+    e.rt.remove("cli").unwrap();
+    e.rt.remove("srv").unwrap();
+    e.rt.remove_sandbox("proj").unwrap();
+}
+
 #[tokio::test]
 #[ignore]
 async fn container_joins_several_sandboxes() {

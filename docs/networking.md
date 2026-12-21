@@ -1,6 +1,6 @@
 # Networking
 
-Containers on a named network (a compose project's networks, or one made with `hullr network create`) each get their own network namespace with a veth link onto that network's bridge. Every network has its own `10.<n>.0.0/16` subnet. The bridge itself holds `10.<n>.0.1`, which is the network's gateway and also its DNS server.
+Containers on a named network (a compose project's networks, or one made with `hullr network create`) each get their own network namespace with a veth link onto that network's bridge. Every network has its own `10.<n>.0.0/16` subnet. The bridge itself holds `10.<n>.0.1`, which is the network's gateway and also its DNS server. Each container address keeps a stable MAC (`02:42:` plus the IPv4 bytes) across restarts, and the container announces that address when the link comes up, so peers can reach it again straight away.
 
 ## Embedded DNS
 

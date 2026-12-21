@@ -14,6 +14,7 @@ const NLM_F_ACK: u16 = 0x4;
 const NLM_F_REPLACE: u16 = 0x100;
 const NLM_F_EXCL: u16 = 0x200;
 const NLM_F_CREATE: u16 = 0x400;
+const IFLA_ADDRESS: u16 = 1;
 const IFLA_IFNAME: u16 = 3;
 const IFLA_MASTER: u16 = 10;
 const IFLA_LINKINFO: u16 = 18;
@@ -257,6 +258,19 @@ pub fn addr_add_v4(name: &str, ip: Ipv4Addr, prefix: u8) -> Result<()> {
     request(&addr_msg(i, ip, prefix)).map_err(|e| nl_err(&format!("add {ip}/{prefix} to {name}"), e))
 }
 
+/// Set the Ethernet address of `name`. The link should be down.
+pub fn link_set_mac(name: &str, mac: [u8; 6]) -> Result<()> {
+    let i = index_or_err(name)?;
+    request(&link_set_mac_msg(i, mac)).map_err(|e| nl_err(&format!("set mac on {name}"), e))
+}
+
+fn link_set_mac_msg(index: i32, mac: [u8; 6]) -> Vec<u8> {
+    let mut m = Msg::new(RTM_NEWLINK, 0);
+    m.raw(&ifinfo(index, 0, 0));
+    m.attr(IFLA_ADDRESS, &mac);
+    m.finish()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,5 +320,15 @@ mod tests {
         assert!(parse_ack(&ack).is_ok());
         ack[16..20].copy_from_slice(&(-libc::EEXIST).to_ne_bytes());
         assert_eq!(parse_ack(&ack).unwrap_err().raw_os_error(), Some(libc::EEXIST));
+    }
+
+    #[test]
+    fn link_set_mac_carries_address() {
+        let mac = [0x02, 0x42, 10, 90, 70, 220];
+        let b = link_set_mac_msg(5, mac);
+        assert_eq!(u16_at(&b, 4), RTM_NEWLINK);
+        assert_eq!(u32::from_ne_bytes([b[20], b[21], b[22], b[23]]), 5);
+        assert_eq!((u16_at(&b, 32), u16_at(&b, 34)), (4 + 6, IFLA_ADDRESS));
+        assert_eq!(&b[36..42], &mac);
     }
 }

@@ -165,8 +165,13 @@ fn join_bridge(holder: u32, ip: &str, id: &str, ifname: &str) -> hullr_core::Res
     // Always return to our own netns, even on failure.
     setns(&ours, "container")?;
     res?;
+    // Same IP must keep the same MAC, otherwise peers keep sending to the
+    // previous veth until their ARP cache expires.
+    let mac = hullr_core::sandbox_mac(ip).ok_or_else(|| rt_err(format!("bad sandbox address '{ip}'")))?;
+    netlink::link_set_mac(ifname, mac)?;
     netlink::addr_add_v4(ifname, addr, hullr_core::SANDBOX_PREFIX)?;
-    netlink::link_set(ifname, None, true)
+    netlink::link_set(ifname, None, true)?;
+    crate::net::announce_ipv4(ifname, addr).map_err(|e| rt_err(format!("announce {ip} on {ifname}: {e}")))
 }
 
 /// Runs in C. Only returns on error: (exit code, message).

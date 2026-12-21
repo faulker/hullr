@@ -178,6 +178,14 @@ pub fn sandbox_gateway(subnet: u8) -> String {
     format!("10.{subnet}.0.1")
 }
 
+/// Ethernet address for a sandbox IPv4. Stable across restarts so peers
+/// keep a valid ARP entry. Locally administered unicast, same layout
+/// Docker uses on bridge networks (`02:42:` plus the four address bytes).
+pub fn sandbox_mac(ip: &str) -> Option<[u8; 6]> {
+    let o = ip.parse::<std::net::Ipv4Addr>().ok()?.octets();
+    Some([0x02, 0x42, o[0], o[1], o[2], o[3]])
+}
+
 /// A host device node bound into the container's /dev.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceMapping {
@@ -944,6 +952,15 @@ mod tests {
             assert!(o[2] <= 255 && (1..=254).contains(&o[3]), "{ip}");
             assert_ne!(ip, "10.89.0.1");
         }
+    }
+
+    #[test]
+    fn sandbox_mac_is_stable_and_unique_per_ip() {
+        use super::sandbox_mac;
+        assert_eq!(sandbox_mac("10.90.70.220"), Some([0x02, 0x42, 10, 90, 70, 220]));
+        assert_eq!(sandbox_mac("10.90.70.220"), sandbox_mac("10.90.70.220"));
+        assert_ne!(sandbox_mac("10.90.70.220"), sandbox_mac("10.90.70.221"));
+        assert!(sandbox_mac("not-an-ip").is_none());
     }
 
     #[test]

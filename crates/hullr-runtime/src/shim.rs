@@ -529,11 +529,14 @@ impl Shim {
                     if let Some(t) = &tool {
                         match net::attach(t, p, &self.spec.ports, &self.layout.dir) {
                             Ok(h) => helper = Some(h),
-                            // Degrade rather than refuse to start: the
-                            // container keeps its loopback-only netns.
-                            Err(e) => self.hub.note(&format!(
-                                "hullr: warning: private networking unavailable ({e}); loopback only"
-                            )),
+                            Err(e) => {
+                                // Init is blocked on GO. Drop the sync socket
+                                // so it exits, and fail the start: a running
+                                // container with loopback only looks healthy
+                                // while published ports stay unreachable.
+                                result = Err(format!("private networking: {e}"));
+                                break;
+                            }
                         }
                     }
                     write_all_fd(sfd, b"GO\n");
