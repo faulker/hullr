@@ -91,9 +91,11 @@ pub async fn start(rt: &Runtime, id: &str, wait_for_attach: bool) -> Result<()> 
     let l = rt.existing(id)?;
     let spec = l.read_spec()?;
     emulation::check(&spec.platform)?;
-    if state::shim_pid(&l).is_some() {
+    if process_running(&l) {
         return Err(Error::Conflict(format!("container {id} is already running")));
     }
+    // A previous stop may have returned while the shim was still cleaning up.
+    reap_shim(&l).await?;
     let _ = std::fs::remove_file(l.stopped());
     let exe = rt.cfg.exe.clone();
     let sandboxes = rt.cfg.sandboxes_dir.clone();
@@ -131,7 +133,9 @@ pub async fn wait(rt: &Runtime, id: &str) -> Result<i32> {
     loop {
         let alive = state::shim_pid(&l).is_some();
         let st = state::reconcile(l.read_state().unwrap_or_else(|_| state::initial_state()), alive);
-        if st.status == Status::Exited && !alive {
+        // Docker wait returns when the process is gone, not when the shim
+        // has finished network cleanup.
+        if st.status == Status::Exited && !process_running(&l) {
             return Ok(st.exit_code.unwrap_or(0));
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -169,33 +173,82 @@ pub fn kill(rt: &Runtime, id: &str, signal: i32) -> Result<()> {
     Ok(())
 }
 
+/// True while the container process is alive, or the shim is between
+/// restarts (`Restarting` has no pid yet).
+fn process_running(l: &Layout) -> bool {
+    let st = l.read_state().unwrap_or_else(|_| state::initial_state());
+    if st.pid.is_some_and(state::is_pid_alive) {
+        return true;
+    }
+    matches!(st.status, Status::Running | Status::Restarting) && state::shim_pid(l).is_some()
+}
+
+/// Wait until the container process is gone or `deadline` passes.
+async fn wait_process_gone(l: &Layout, deadline: Instant) -> bool {
+    while process_running(l) && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    !process_running(l)
+}
+
+/// Wait for a leftover shim, then SIGKILL it. Used after the container
+/// process has already exited (Docker `rm -f` / task delete).
+fn reap_shim_blocking(l: &Layout) -> Result<()> {
+    let wait_shim = |limit: Duration| {
+        let deadline = Instant::now() + limit;
+        while state::shim_pid(l).is_some() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        state::shim_pid(l).is_none()
+    };
+    if wait_shim(Duration::from_secs(10)) {
+        return Ok(());
+    }
+    if let Some(pid) = state::shim_pid(l) {
+        signal_pid(pid, libc::SIGKILL)?;
+    }
+    if wait_shim(Duration::from_secs(2)) {
+        Ok(())
+    } else {
+        Err(rt_err(format!("container {} shim did not exit", l.id())))
+    }
+}
+
+async fn reap_shim(l: &Layout) -> Result<()> {
+    let l = l.clone();
+    tokio::task::spawn_blocking(move || reap_shim_blocking(&l))
+        .await
+        .map_err(|e| rt_err(format!("reap shim: {e}")))?
+}
+
 pub async fn stop(rt: &Runtime, id: &str, timeout_secs: u32) -> Result<()> {
     let l = rt.existing(id)?;
     let spec = l.read_spec()?;
-    if state::shim_pid(&l).is_none() {
+    if !process_running(&l) && state::shim_pid(&l).is_none() {
         return Ok(());
     }
+    // Intentional stop: unless-stopped must not restart this container.
     std::fs::write(l.stopped(), "")?;
-    let gone = |l: &Layout| state::shim_pid(l).is_none();
-    let wait_gone = |deadline: Instant| {
-        let l = l.clone();
-        async move {
-            while !gone(&l) && Instant::now() < deadline {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            gone(&l)
-        }
-    };
+    if !process_running(&l) {
+        return Ok(());
+    }
     if let Some(pid) = l.read_state().ok().and_then(|s| s.pid) {
         signal_pid(pid, stop_signal(&spec))?;
     }
-    if wait_gone(Instant::now() + Duration::from_secs(timeout_secs as u64)).await {
+    if wait_process_gone(&l, Instant::now() + Duration::from_secs(timeout_secs as u64)).await {
         return Ok(());
     }
-    if let Some(pid) = l.read_state().ok().and_then(|s| s.pid) {
+    if let Some(pid) = l.read_state().ok().and_then(|s| s.pid).filter(|p| state::is_pid_alive(*p)) {
         signal_pid(pid, libc::SIGKILL)?;
     }
-    if wait_gone(Instant::now() + Duration::from_secs(10)).await {
+    if wait_process_gone(&l, Instant::now() + Duration::from_secs(10)).await {
+        return Ok(());
+    }
+    // Docker's last resort: SIGKILL the pid directly and wait 2s.
+    if let Some(pid) = l.read_state().ok().and_then(|s| s.pid).filter(|p| state::is_pid_alive(*p)) {
+        signal_pid(pid, libc::SIGKILL)?;
+    }
+    if wait_process_gone(&l, Instant::now() + Duration::from_secs(2)).await {
         Ok(())
     } else {
         Err(rt_err(format!("container {id} did not stop")))
@@ -238,9 +291,11 @@ pub fn stats(rt: &Runtime, id: &str) -> Result<Stats> {
 
 pub fn remove(rt: &Runtime, id: &str) -> Result<()> {
     let l = rt.existing(id)?;
-    if state::shim_pid(&l).is_some() {
+    if process_running(&l) {
         return Err(Error::Conflict(format!("container {id} is running")));
     }
+    // Process is gone; finish leftover shim cleanup the way Docker rm does.
+    reap_shim_blocking(&l)?;
     for m in [l.rootfs(), l.file("netns")] {
         let _ = nix::mount::umount2(&m, nix::mount::MntFlags::MNT_DETACH);
     }

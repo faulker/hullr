@@ -215,7 +215,7 @@ fn detach(spec: &mut hullr_core::ContainerSpec, net: &str) {
 
 /// Rewrite a container's runtime spec (networks and DNS) from its record,
 /// so its next start uses them.
-fn update_runtime(engine: &Engine, r: &Record, recs: &[Record]) -> Result<()> {
+pub(crate) fn update_runtime(engine: &Engine, r: &Record, recs: &[Record]) -> Result<()> {
     let mut run = match engine.runtime.run_spec(&r.id) {
         Ok(s) => s,
         Err(Error::NotFound(_)) | Err(Error::Unsupported(_)) => return Ok(()),

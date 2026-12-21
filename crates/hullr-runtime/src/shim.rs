@@ -480,6 +480,23 @@ impl Shim {
         }
     }
 
+    /// Persist that the container process has exited. Restarting is set
+    /// when the policy will start it again, so `unless-stopped` stays
+    /// honest while the shim is still cleaning up.
+    fn record_exit(&mut self, code: i32) {
+        self.st.pid = None;
+        self.st.exit_code = Some(code);
+        self.st.finished_at = Some(hullr_core::now_unix());
+        let stopped = self.layout.stopped().exists();
+        if state::should_restart(self.spec.restart, code, self.st.restart_count, stopped) {
+            self.st.status = Status::Restarting;
+        } else {
+            self.st.status = Status::Exited;
+            self.st.stopped_by_user = stopped;
+        }
+        self.save();
+    }
+
     fn run_once(&mut self) -> Outcome {
         let (plan, tool) = match self.plan_net() {
             Ok(p) => p,
@@ -556,6 +573,10 @@ impl Shim {
                 self.save();
                 self.notify_start("OK");
                 let code = child.wait().map(crate::util::exit_code).unwrap_or(255);
+                // Docker marks the container stopped when the process exits,
+                // before runtime cleanup. Do the same so stop does not wait
+                // on pasta/slirp teardown.
+                self.record_exit(code);
                 self.finish_io(readers);
                 drop(helper);
                 Outcome::Exited(code)

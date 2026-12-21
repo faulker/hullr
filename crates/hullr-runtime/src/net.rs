@@ -168,11 +168,51 @@ pub struct NetHelper {
     ns_file: Option<PathBuf>,
 }
 
+/// How long drop waits after SIGTERM, then again after SIGKILL.
+#[cfg(target_os = "linux")]
+const HELPER_STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Wait up to `limit` for `child` to exit. True if it has exited.
+#[cfg(target_os = "linux")]
+fn wait_child(child: &mut std::process::Child, limit: std::time::Duration) -> bool {
+    let deadline = std::time::Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return true,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// Stop a user-mode network helper without blocking teardown forever:
+/// SIGTERM, short wait, SIGKILL, short wait, then log and continue.
+#[cfg(target_os = "linux")]
+fn stop_helper(child: &mut std::process::Child) {
+    if matches!(child.try_wait(), Ok(Some(_))) {
+        return;
+    }
+    let pid = child.id();
+    // SAFETY: signalling the helper we spawned.
+    unsafe {
+        libc::kill(pid as i32, libc::SIGTERM);
+    }
+    if wait_child(child, HELPER_STOP_WAIT) {
+        return;
+    }
+    let _ = child.kill();
+    if wait_child(child, HELPER_STOP_WAIT) {
+        return;
+    }
+    eprintln!("hullr: network helper pid {pid} did not exit");
+}
+
 #[cfg(target_os = "linux")]
 impl Drop for NetHelper {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        stop_helper(&mut self.child);
         if let Some(f) = &self.ns_file {
             let _ = nix::mount::umount2(f, nix::mount::MntFlags::MNT_DETACH);
             let _ = std::fs::remove_file(f);
@@ -445,6 +485,23 @@ mod tests {
         let link = td.path().join("l");
         std::os::unix::fs::symlink(&dir, &link).unwrap();
         assert!(check_private_dir(&std::fs::symlink_metadata(&link).unwrap()).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn helper_drop_does_not_wait_forever_when_sigterm_is_ignored() {
+        let child = std::process::Command::new("sh")
+            .args(["-c", "trap '' TERM; while :; do sleep 60; done"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let t = std::time::Instant::now();
+        drop(NetHelper { child, ns_file: None });
+        assert!(t.elapsed() < std::time::Duration::from_secs(4), "drop blocked on the helper");
+        assert!(!crate::state::is_pid_alive(pid), "helper pid {pid} still alive");
     }
 
     #[test]

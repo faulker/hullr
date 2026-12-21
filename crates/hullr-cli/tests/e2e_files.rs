@@ -45,6 +45,13 @@ impl Project {
         ok.then(|| line.trim().to_string())
     }
 
+    /// The raw container id, for looking up runtime files.
+    fn container_raw_id(&self, service: &str) -> Option<String> {
+        let (ok, out) = self.run(&["inspect", "-f", "{{.Id}}", &format!("{}-{service}-1", self.name)]);
+        let id = out.trim().trim_start_matches('/').to_string();
+        (ok && !id.is_empty()).then_some(id)
+    }
+
     /// Wait until the project's logs contain all of `want`.
     fn wait_for_logs(&self, want: &[&str]) {
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -105,6 +112,79 @@ fn fixture_project_builds_and_runs() {
     assert!(ok, "{out}");
     assert!(p.container_id("web").is_some() && p.container_id("db").is_none());
 
+    let (ok, out) = p.compose(&["down", "-v"]);
+    assert!(ok, "{out}");
+}
+
+/// Recreate a service whose process ignores SIGTERM. Stop falls back to
+/// SIGKILL; the service must come back with a new container id.
+#[test]
+#[ignore = "needs a live engine and network"]
+fn force_recreate_slow_stop_gets_a_new_container() {
+    let p = Project {
+        name: format!("hullr-recreate-{}", std::process::id()),
+        fixture: "app",
+        services: &["web", "worker", "inline"],
+        env: vec![],
+    };
+    let (ok, out) = p.compose(&["up", "-d", "--build"]);
+    assert!(ok, "{out}");
+    let before = p.container_id("db").expect("db id");
+    let (ok, out) = p.compose(&["up", "-d", "--force-recreate", "db"]);
+    assert!(ok, "{out}");
+    let after = p.container_id("db").expect("db id after recreate");
+    assert_ne!(before, after, "recreate must replace the container");
+    let (_, ps) = p.compose(&["ps"]);
+    assert!(ps.contains("db") && (ps.contains("Up") || ps.contains("running")), "{ps}");
+    let (ok, out) = p.compose(&["down", "-v"]);
+    assert!(ok, "{out}");
+}
+
+/// Data root the live engine uses, matching `Paths::from_env`.
+fn hullr_home() -> PathBuf {
+    if let Some(p) = std::env::var_os("HULLR_HOME") {
+        return p.into();
+    }
+    #[cfg(target_os = "linux")]
+    if unsafe { libc::geteuid() } == 0 {
+        return PathBuf::from("/var/lib/hullr");
+    }
+    dirs::home_dir().unwrap_or_else(|| PathBuf::from("/tmp")).join(".hullr")
+}
+
+/// If stop fails, recreate returns that error and keeps the old container.
+#[test]
+#[ignore = "needs a live engine and network"]
+fn force_recreate_returns_stop_error_and_keeps_old_container() {
+    let p = Project {
+        name: format!("hullr-recreate-fail-{}", std::process::id()),
+        fixture: "app",
+        services: &["web", "worker", "inline"],
+        env: vec![],
+    };
+    let (ok, out) = p.compose(&["up", "-d", "--build"]);
+    assert!(ok, "{out}");
+    let before = p.container_id("db").expect("db id");
+    let id = p.container_raw_id("db").expect("raw db id");
+    let state_path = hullr_home().join("containers").join(&id).join("state.json");
+    if !state_path.exists() {
+        eprintln!("skipping: container state is not on this host (macOS VM)");
+        let _ = p.compose(&["down", "-v"]);
+        return;
+    }
+    let mut st: serde_json::Value = serde_json::from_slice(&std::fs::read(&state_path).unwrap()).unwrap();
+    let real = st["pid"].as_u64().expect("pid") as u32;
+    let mut decoy = Command::new("sleep").arg("300").spawn().unwrap();
+    st["pid"] = serde_json::json!(decoy.id());
+    std::fs::write(&state_path, serde_json::to_vec_pretty(&st).unwrap()).unwrap();
+    let (ok, out) = p.compose(&["up", "-d", "--force-recreate", "db"]);
+    let _ = decoy.kill();
+    let _ = decoy.wait();
+    st["pid"] = serde_json::json!(real);
+    std::fs::write(&state_path, serde_json::to_vec_pretty(&st).unwrap()).unwrap();
+    assert!(!ok, "recreate must fail when stop fails:\n{out}");
+    assert!(out.contains("did not stop") || out.to_lowercase().contains("stop"), "{out}");
+    assert_eq!(p.container_id("db").as_deref(), Some(before.as_str()), "old container must stay");
     let (ok, out) = p.compose(&["down", "-v"]);
     assert!(ok, "{out}");
 }

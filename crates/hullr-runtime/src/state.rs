@@ -245,6 +245,10 @@ mod tests {
         assert!(should_restart(Always, 0, 50, false));
         assert!(!should_restart(Always, 0, 0, true));
         assert!(should_restart(UnlessStopped, 0, 0, false));
+        assert!(!should_restart(UnlessStopped, 0, 0, true));
+        assert!(should_restart(UnlessStopped, 137, 0, false));
+        assert!(!should_restart(UnlessStopped, 137, 0, true));
+        assert!(should_restart(Always, 137, 0, false));
         assert!(!should_restart(OnFailure(2), 0, 0, false));
         assert!(should_restart(OnFailure(2), 1, 1, false));
         assert!(!should_restart(OnFailure(2), 1, 2, false));

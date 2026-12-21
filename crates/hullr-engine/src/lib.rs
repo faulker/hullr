@@ -105,6 +105,14 @@ impl Engine {
         )
     }
 
+    /// True once the container process is gone (Docker NotRunning).
+    fn process_exited(&self, id: &str) -> bool {
+        match self.runtime.state(id) {
+            Ok(st) => !matches!(st.status, Status::Running | Status::Restarting),
+            Err(_) => false,
+        }
+    }
+
     /// Image ids used by any container record.
     pub(crate) fn images_in_use(&self) -> std::collections::HashSet<String> {
         records::list(&self.paths)
@@ -285,9 +293,12 @@ impl Api for Engine {
                 networks::ensure(self, &net, &recs)?;
             }
         }
-        // Bring /etc/hosts up to date (a restart heals a stale one).
+        // Reassign any address that is no longer on its sandbox subnet,
+        // then bring /etc/hosts and DNS up to date.
         {
             let _lock = lock::FileLock::acquire(&self.paths.engine().join("create.lock"))?;
+            networks::heal_addresses(self, &r.id)?;
+            let r = self.find_record(&r.id)?;
             networks::refresh(self, &networks::networks_of(&r, &networks::load(self)?))?;
         }
         self.runtime.start(&r.id, wait_for_attach).await?;
@@ -299,8 +310,13 @@ impl Api for Engine {
     async fn stop_container(&self, id: &str, timeout_secs: u32) -> Result<()> {
         let r = self.find_record(id)?;
         if self.is_running(&r.id) {
-            self.runtime.stop(&r.id, timeout_secs).await?;
-            self.emit(EventKind::ContainerDied, &r.id, &r.name);
+            let res = self.runtime.stop(&r.id, timeout_secs).await;
+            // Docker emits die when the process exits, even if a later
+            // cleanup step fails.
+            if self.process_exited(&r.id) {
+                self.emit(EventKind::ContainerDied, &r.id, &r.name);
+            }
+            res?;
         }
         Ok(())
     }

@@ -126,6 +126,8 @@ async fn up_inner(engine: &Engine, opts: ComposeOptions, progress: ProgressFn) -
                 continue;
             }
             status(engine, format!("Container {} Recreate", r.name), &progress);
+            // Docker Compose: if stop fails, return the error and leave the
+            // old container as stop left it. Do not create a replacement.
             hullr_core::Api::stop_container(engine, &r.id, 10).await?;
             hullr_core::Api::remove_container(engine, &r.id, true).await?;
         }

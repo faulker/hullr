@@ -306,8 +306,134 @@ async fn exec_stop_and_stats() {
     assert!(t.elapsed() < Duration::from_secs(5));
     let st = e.rt.state("sleeper").unwrap();
     assert_eq!((st.status, st.exit_code, st.stopped_by_user), (Status::Exited, Some(137), true));
+    assert!(e.root.join("containers/sleeper/stopped").exists(), "hullr stop must leave the stopped marker");
     e.rt.remove("sleeper").unwrap();
     assert!(!e.root.join("containers/sleeper").exists());
+}
+
+/// Stop succeeds when the process is gone even if pasta/slirp ignores
+/// SIGTERM for longer than the stop timeout. Remove then reaps the shim.
+#[tokio::test]
+#[ignore]
+async fn stop_succeeds_when_network_helper_ignores_sigterm() {
+    let e = env();
+    let bin = e.root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let pasta = bin.join("pasta");
+    std::fs::write(&pasta, "#!/bin/sh\ntrap '' TERM\nwhile :; do sleep 60; done\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&pasta, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    struct RestorePath {
+        path: Option<std::ffi::OsString>,
+        no_pasta: Option<std::ffi::OsString>,
+    }
+    impl Drop for RestorePath {
+        fn drop(&mut self) {
+            match &self.path {
+                Some(p) => std::env::set_var("PATH", p),
+                None => std::env::remove_var("PATH"),
+            }
+            match &self.no_pasta {
+                Some(v) => std::env::set_var("HULLR_NO_PASTA", v),
+                None => std::env::remove_var("HULLR_NO_PASTA"),
+            }
+        }
+    }
+    let _restore = RestorePath { path: std::env::var_os("PATH"), no_pasta: std::env::var_os("HULLR_NO_PASTA") };
+    let mut path = bin.into_os_string();
+    path.push(":");
+    path.push(_restore.path.clone().unwrap_or_default());
+    std::env::set_var("PATH", &path);
+    std::env::remove_var("HULLR_NO_PASTA");
+    if !e.rt.capabilities().user_networking {
+        eprintln!("skipping: no pasta/slirp4netns");
+        return;
+    }
+
+    let mut s = spec(&e, "slow-net", &["sh", "-c", "trap 'exit 0' TERM; sleep 300"]);
+    s.network = NetworkMode::Private;
+    e.rt.create(&s).unwrap();
+    e.rt.start("slow-net", false).await.unwrap();
+    let t = std::time::Instant::now();
+    e.rt.stop("slow-net", 1).await.unwrap();
+    assert!(t.elapsed() < Duration::from_secs(8), "stop waited on the network helper");
+    let st = e.rt.state("slow-net").unwrap();
+    assert_eq!(st.status, Status::Exited);
+    assert!(st.stopped_by_user);
+    e.rt.remove("slow-net").unwrap();
+    assert!(!e.root.join("containers/slow-net/shim.pid").exists());
+}
+
+/// If the recorded pid dies but the shim still reports Running, stop
+/// returns an error after the kill path. Used by compose recreate tests.
+#[tokio::test]
+#[ignore]
+async fn stop_errors_when_process_still_reported_running() {
+    let e = env();
+    e.rt.create(&spec(&e, "stuck", &["sleep", "300"])).unwrap();
+    e.rt.start("stuck", false).await.unwrap();
+    let real = e.rt.state("stuck").unwrap().pid.expect("pid");
+    let mut decoy = std::process::Command::new("sleep").arg("300").spawn().unwrap();
+    let state_path = e.root.join("containers/stuck/state.json");
+    let mut st: serde_json::Value = serde_json::from_slice(&std::fs::read(&state_path).unwrap()).unwrap();
+    st["pid"] = serde_json::json!(decoy.id());
+    std::fs::write(&state_path, serde_json::to_vec_pretty(&st).unwrap()).unwrap();
+    let err = e.rt.stop("stuck", 1).await.unwrap_err();
+    assert!(err.to_string().contains("did not stop"), "{err}");
+    let _ = decoy.kill();
+    let _ = decoy.wait();
+    st["pid"] = serde_json::json!(real);
+    std::fs::write(&state_path, serde_json::to_vec_pretty(&st).unwrap()).unwrap();
+    e.rt.stop("stuck", 2).await.unwrap();
+    e.rt.remove("stuck").unwrap();
+}
+
+#[tokio::test]
+#[ignore]
+async fn unless_stopped_restarts_after_crash_and_honors_stop() {
+    let e = env();
+    let mut s = spec(&e, "keep", &["sh", "-c", "trap 'exit 0' TERM; sleep 300"]);
+    s.restart = RestartPolicy::UnlessStopped;
+    e.rt.create(&s).unwrap();
+    e.rt.start("keep", false).await.unwrap();
+    let pid = e.rt.state("keep").unwrap().pid.expect("pid");
+    let _ = std::process::Command::new("kill").args(["-9", &pid.to_string()]).status();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let st = e.rt.state("keep").unwrap();
+        if st.status == Status::Running && st.pid != Some(pid) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "unless-stopped did not restart after crash: {st:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    e.rt.stop("keep", 2).await.unwrap();
+    let st = e.rt.state("keep").unwrap();
+    assert_eq!(st.status, Status::Exited);
+    assert!(st.stopped_by_user);
+    assert!(e.root.join("containers/keep/stopped").exists());
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(e.rt.state("keep").unwrap().status, Status::Exited, "user stop must stay stopped");
+    e.rt.remove("keep").unwrap();
+}
+
+#[tokio::test]
+#[ignore]
+async fn unexpected_exit_does_not_leave_stopped_marker() {
+    let e = env();
+    let mut s = spec(&e, "crash", &["sh", "-c", "sleep 300"]);
+    s.restart = RestartPolicy::No;
+    e.rt.create(&s).unwrap();
+    e.rt.start("crash", false).await.unwrap();
+    let pid = e.rt.state("crash").unwrap().pid.expect("pid");
+    let _ = std::process::Command::new("kill").args(["-9", &pid.to_string()]).status();
+    let _ = tokio::time::timeout(Duration::from_secs(10), e.rt.wait("crash")).await;
+    assert!(!e.root.join("containers/crash/stopped").exists());
+    assert!(!e.rt.state("crash").unwrap().stopped_by_user);
+    e.rt.remove("crash").unwrap();
 }
 
 #[tokio::test]

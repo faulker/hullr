@@ -103,14 +103,42 @@ pub fn assign(engine: &Engine, spec: &mut ContainerSpec, key: &str, existing: &[
     Ok(())
 }
 
-/// A requested address if free (else `Err(it)`), or the first free
-/// candidate for `key`.
+/// True when `ip` is an address on `10.<subnet>.0.0/16`.
+fn ip_on_subnet(ip: &str, subnet: u8) -> bool {
+    ip.parse::<std::net::Ipv4Addr>().ok().is_some_and(|a| {
+        let o = a.octets();
+        o[0] == 10 && o[1] == subnet
+    })
+}
+
+/// A requested address if it is on `subnet` and free (else `Err(it)`),
+/// or the first free candidate for `key`. An address from another
+/// subnet (an old 10.89 lease on a 10.93 network) is treated as unset.
 fn pick_ip(subnet: u8, key: &str, want: Option<String>, used: &[String]) -> std::result::Result<String, String> {
     match want {
-        Some(ip) if used.contains(&ip) => Err(ip),
-        Some(ip) => Ok(ip),
-        None => Ok((0..).map(|i| hullr_core::sandbox_ip(subnet, key, i)).find(|ip| !used.contains(ip)).unwrap_or_default()),
+        Some(ip) if ip_on_subnet(&ip, subnet) && used.contains(&ip) => Err(ip),
+        Some(ip) if ip_on_subnet(&ip, subnet) => Ok(ip),
+        _ => Ok((0..).map(|i| hullr_core::sandbox_ip(subnet, key, i)).find(|ip| !used.contains(ip)).unwrap_or_default()),
     }
+}
+
+/// If any saved address is outside its sandbox subnet, allocate a new
+/// one, persist the record, and rewrite the runtime spec. Call under
+/// the create lock. DNS/peers are refreshed by the caller.
+pub fn heal_addresses(engine: &Engine, id: &str) -> Result<()> {
+    let recs = load(engine)?;
+    let Some(mut r) = recs.iter().find(|o| o.id == id).cloned() else {
+        return Err(Error::NotFound(format!("container {id}")));
+    };
+    let before = r.spec.sandbox_networks();
+    let others: Vec<Record> = recs.iter().filter(|o| o.id != id).cloned().collect();
+    assign(engine, &mut r.spec, &r.name.clone(), &others)?;
+    if r.spec.sandbox_networks() == before {
+        return Ok(());
+    }
+    crate::records::save(&engine.paths, &r)?;
+    let recs = load(engine)?;
+    crate::netconfig::update_runtime(engine, &r, &recs)
 }
 
 fn used_ips(net: &str, recs: &[Record]) -> Vec<String> {
@@ -468,6 +496,41 @@ mod tests {
         assert!(ip.starts_with("10.90."));
         assert_eq!(pick_ip(90, "a", Some("10.90.0.9".into()), &[]).unwrap(), "10.90.0.9");
         assert_eq!(pick_ip(90, "a", Some(first.clone()), used), Err(first.clone()));
+    }
+
+    #[test]
+    fn stale_address_from_another_subnet_is_replaced() {
+        let old = "10.89.113.215".to_string();
+        let ip = pick_ip(93, "karakeep-meilisearch-1", Some(old.clone()), &[]).unwrap();
+        assert_ne!(ip, old);
+        assert!(ip.starts_with("10.93."), "{ip}");
+        assert!(ip_on_subnet(&ip, 93));
+        assert!(!ip_on_subnet(&old, 93));
+        // A live address on this subnet is kept.
+        assert_eq!(pick_ip(93, "x", Some("10.93.1.8".into()), &[]).unwrap(), "10.93.1.8");
+    }
+
+    #[test]
+    fn stale_address_refresh_updates_peers_and_dns() {
+        let mut meili = rec("meili", "karakeep", sandbox("karakeep"), Some("10.89.113.215"), &["meilisearch"]);
+        meili.name = "karakeep-meilisearch-1".into();
+        let web = rec("web", "karakeep", sandbox("karakeep"), Some("10.93.0.4"), &["web"]);
+        let ip = pick_ip(93, &meili.name, meili.spec.ip.clone(), &[]).unwrap();
+        assert!(ip.starts_with("10.93."), "{ip}");
+        meili.spec.ip = Some(ip.clone());
+        let all = vec![meili.clone(), web.clone()];
+        let h = hosts(&web, &all);
+        assert_eq!(h.iter().find(|(n, _)| n == "meilisearch").map(|(_, a)| a.as_str()), Some(ip.as_str()));
+        assert!(!h.iter().any(|(_, a)| a == "10.89.113.215"), "stale address still in peers: {h:?}");
+        let t = table(
+            "karakeep",
+            &all,
+            &NetworkConfig { name: "karakeep".into(), ..Default::default() },
+            &NetworkDefaults::default(),
+        );
+        assert!(t.clients.contains_key(&ip), "DNS table missing {ip}");
+        assert!(!t.clients.contains_key("10.89.113.215"));
+        assert_eq!(t.lookup("10.93.0.4", "meilisearch").unwrap().to_string(), ip);
     }
 
     #[test]
