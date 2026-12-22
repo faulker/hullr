@@ -43,9 +43,9 @@ pub fn main(dir: &Path, pid: u32) -> i32 {
         Ok(r) => r,
         Err(e) => return fail(126, e.to_string()),
     };
-    if let Some(cg) = crate::cgroup::path_for(&layout.id()) {
-        let _ = crate::cgroup::add_pid(&cg, std::process::id());
-    }
+    // `path_for` looks at the caller's cgroup, so resolve it before leaving.
+    let limit = crate::cgroup::path_for(&layout.id());
+    crate::cgroup::detach_then_join(&crate::cgroup_path::leaf_name("exec-", &layout.id()), limit);
     if let Err(e) = enter(pid) {
         return fail(126, e);
     }

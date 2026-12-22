@@ -5,8 +5,8 @@
 //!
 //! Modules: `shim` (supervisor), `init` (namespaces + pid 1), `mounts`
 //! (rootfs), `ns` (user namespaces, setns), `net`, `exec`, `sandbox`,
-//! `emulation`, `cgroup`, `stats`, `state` (layout + persisted state),
-//! `user` (passwd/group), `util`.
+//! `emulation`, `cgroup` (with `cgroup_path` for where helpers sit),
+//! `stats`, `state` (layout + persisted state), `user` (passwd/group), `util`.
 //!
 //! On non-Linux every call returns `Error::Unsupported` (macOS runs the
 //! engine inside a Linux VM).
@@ -20,6 +20,7 @@ pub mod net;
 pub mod state;
 pub mod user;
 
+mod cgroup_path;
 #[cfg(target_os = "linux")]
 mod cgroup;
 #[cfg(target_os = "linux")]
@@ -76,6 +77,15 @@ pub fn hidden_entry() -> Option<i32> {
     {
         None
     }
+}
+
+/// Move shims, sandbox holders and their helpers out of a systemd unit
+/// cgroup. The next start of the service then does not warn about processes
+/// left behind from the previous run. Best effort: a failure leaves the
+/// containers running where they are.
+#[cfg(target_os = "linux")]
+pub fn rehome_survivors(containers: &std::path::Path, sandboxes: &std::path::Path) {
+    runtime::rehome_survivors(containers, sandboxes);
 }
 
 #[derive(Debug, Clone)]

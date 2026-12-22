@@ -327,6 +327,9 @@ pub fn main(dir: &Path, wait_attach: bool) -> i32 {
     st.pid = None;
     let mut shim = Shim { layout, spec, exe, sandboxes, hub, start_fd, cgroup: None, st };
     shim.setup_cgroup();
+    // After the limit cgroup is chosen (that looks at our current cgroup)
+    // and before init or the network helper is forked.
+    cgroup::detach_self(&crate::cgroup_path::leaf_name("shim-", &shim.layout.id()));
 
     if wait_attach {
         shim.st.status = Status::Created;

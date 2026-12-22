@@ -40,6 +40,11 @@ pub fn holder_pid(dir: &Path) -> Option<u32> {
 /// The pid in `dir/<file>` if it is a live `__sandbox` process for this
 /// sandbox. Pid files survive a reboot, and their pids may by then belong
 /// to unrelated processes.
+/// Live supervisor and holder pids for this sandbox, cmdline-checked.
+pub(crate) fn live_pids(dir: &Path) -> Vec<u32> {
+    ["sandbox.pid", "holder.pid"].into_iter().filter_map(|f| sandbox_pid(dir, f)).collect()
+}
+
 fn sandbox_pid(dir: &Path, file: &str) -> Option<u32> {
     let pid: u32 = std::fs::read_to_string(dir.join(file)).ok()?.trim().parse().ok()?;
     if !crate::state::is_pid_alive(pid) {
@@ -117,6 +122,9 @@ pub fn main(dir: &Path) -> i32 {
     let start = crate::util::take_handoff_fd();
     crate::util::daemonize();
     crate::util::redirect_stdio(Some(&dir.join("sandbox.log")));
+    // Before the holder is forked, so it is not left in the daemon's cgroup.
+    let name = dir.file_name().unwrap_or_default().to_string_lossy();
+    crate::cgroup::detach_self(&crate::cgroup_path::leaf_name("sb-", &name));
     let report = |m: &str| {
         if let Some(f) = &start {
             write_all_fd(f.as_raw_fd(), format!("{m}\n").as_bytes());

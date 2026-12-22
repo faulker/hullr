@@ -53,6 +53,9 @@ async fn run_foreground(paths: &Paths, g: &Global, listen: Vec<String>) -> Resul
         listen.iter().map(|l| l.parse()).collect::<hullr_core::Result<_>>()?
     };
     let engine = hullr_engine::Engine::open(paths.clone(), exe(), "daemon")?;
+    // Helpers started by the previous daemon are still in this cgroup.
+    // Move them now so the next start does not warn about leftovers.
+    hullr_runtime::rehome_survivors(&paths.containers(), &paths.sandboxes());
     hullr_core::paths::write_atomic(&paths.daemon_pid(), std::process::id().to_string().as_bytes())?;
     // In the background: restores retry with backoff and must not hold up the socket.
     {
@@ -238,10 +241,12 @@ impl Service {
     }
 }
 
-/// Render the systemd unit. `KillMode=process` keeps container shims alive
-/// when the daemon restarts or stops. A system unit runs as root unless
-/// `run_as` names a user, whose own data root (`~/.hullr`) it then uses.
-/// `group` becomes the process group, and so the API socket's group.
+/// Render the systemd unit. `KillMode=process` is the backstop for container
+/// shims, sandbox holders and their network helpers: they move out of this
+/// unit's cgroup, and if that move fails they are still not killed when the
+/// daemon restarts or stops. A system unit runs as root unless `run_as`
+/// names a user, whose own data root (`~/.hullr`) it then uses. `group`
+/// becomes the process group, and so the API socket's group.
 pub fn systemd_unit(exe: &Path, system: bool, run_as: Option<&str>, group: Option<&str>) -> String {
     let mut out = String::from(
         "[Unit]\nDescription=hullr container daemon\nWants=network-online.target\nAfter=network-online.target\n\n\

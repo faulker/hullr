@@ -506,3 +506,49 @@ pub async fn run_in_rootfs(
     res.map_err(Error::Runtime)?;
     Ok(crate::util::exit_code(status))
 }
+
+/// Move surviving shims and sandbox holders out of a systemd unit cgroup.
+pub(crate) fn rehome_survivors(containers: &Path, sandboxes: &Path) {
+    let mut failed = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(containers) {
+        for ent in rd.flatten() {
+            let layout = Layout::new(ent.path());
+            if let Some(pid) = state::shim_pid(&layout) {
+                let leaf = crate::cgroup_path::leaf_name("shim-", &layout.id());
+                failed.extend(cgroup::detach_tree(pid, &leaf));
+            }
+        }
+    }
+    if let Ok(rd) = std::fs::read_dir(sandboxes) {
+        for ent in rd.flatten() {
+            let dir = ent.path();
+            let name = dir.file_name().unwrap_or_default().to_string_lossy();
+            let leaf = crate::cgroup_path::leaf_name("sb-", &name);
+            for pid in sandbox::live_pids(&dir) {
+                failed.extend(cgroup::detach_tree(pid, &leaf));
+            }
+        }
+    }
+    if let Some(e) = failed.first() {
+        eprintln!(
+            "hullr: warning: {} process(es) stayed in the service cgroup (pid {}: {})",
+            failed.len(),
+            e.pid,
+            e.err
+        );
+    }
+}
+
+#[cfg(test)]
+mod rehome_tests {
+    use super::rehome_survivors;
+
+    #[test]
+    fn rehome_ignores_missing_and_empty_dirs() {
+        let d = tempfile::tempdir().unwrap();
+        let containers = d.path().join("containers");
+        std::fs::create_dir(&containers).unwrap();
+        rehome_survivors(&containers, &d.path().join("sandboxes"));
+        rehome_survivors(&d.path().join("missing"), &containers);
+    }
+}
